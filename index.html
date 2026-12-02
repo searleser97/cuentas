@@ -32,7 +32,29 @@
   .razon { margin:3px 0 2px; word-break:break-word; }
   .razon a { color:#7dd3fc; }
   .desc { color:var(--muted); font-size:12px; word-break:break-word; }
-  .seg { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; margin-top:9px; }
+  .seg { display:grid; grid-template-columns:repeat(3,1fr) 46px; gap:6px; margin-top:9px; }
+  .seg .splitbtn { padding:0; display:flex; align-items:center; justify-content:center; }
+  .seg .splitbtn.on { background:var(--txt); color:var(--bg); border-color:var(--txt); }
+  .splitbtn svg, .pen svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .splitrow { display:grid; grid-template-columns:repeat(3,1fr) 46px; gap:6px; margin-top:6px; }
+  .splitrow input, .amtedit input { width:100%; min-width:0; font:inherit; color:var(--txt); background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:9px 8px; text-align:right; font-variant-numeric:tabular-nums; }
+  .splitrow input:focus, .amtedit input:focus { outline:2px solid var(--txt); }
+  .splitfoot { grid-column:1 / -1; display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:13px; color:var(--muted); }
+  .splitfoot.bad b { color:#f87171; } .splitfoot.ok b { color:#4ade80; }
+  .splitfoot button { padding:8px 14px; font-weight:600; }
+  .splitfoot button.go { background:var(--txt); color:var(--bg); }
+  .splitfoot button:disabled { opacity:.35; }
+  .amtbox { display:flex; align-items:baseline; gap:8px; justify-content:flex-end; }
+  .orig { color:var(--muted); text-decoration:line-through; font-size:14px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .pen { padding:4px 6px; border-radius:8px; background:transparent; border:none; color:var(--muted); align-self:center; }
+  .pen svg { width:16px; height:16px; }
+  .amtedit { display:flex; gap:6px; align-items:center; }
+  .amtedit input { width:110px; padding:6px 8px; font-weight:700; }
+  .amtedit button { padding:6px 10px; }
+  .row.x { --c:#a78bfa; }
+  .shares { display:flex; gap:10px; flex-wrap:wrap; margin-top:6px; font-size:13px; font-variant-numeric:tabular-nums; }
+  .shares span::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:4px; background:var(--c); }
+  .shares .s { --c:var(--s); } .shares .a { --c:var(--a); } .shares .j { --c:var(--j); }
   .seg button { padding:11px 4px; font-weight:600; border-radius:10px; }
   .seg button.on.s { background:var(--s); color:#04283a; border-color:var(--s); }
   .seg button.on.a { background:var(--a); color:#3b0720; border-color:var(--a); }
@@ -87,9 +109,12 @@ async function g(path, opt={}) {
 }
 
 async function load() {
-  const d = await g(`/values/${TAB}!A2:I?valueRenderOption=FORMULA`);
-  rows = (d.values||[]).map((r,i) => ({row:i+2, date:r[0], titular:r[2], desc:r[3]||"", razon:parseRazon(r[4]), amt:Number(r[5])||0, owner:r[6]||r[2]||"Sergio", key:r[7]||"", period:r[8]||"(sin periodo)", fuente:r[1]||""}))
-                       .filter(r => r.key);
+  const d = await g(`/values/${TAB}!A2:M?valueRenderOption=FORMULA`);
+  const num = v => (v===undefined||v===""||isNaN(Number(v))) ? null : Number(v);
+  rows = (d.values||[]).map((r,i) => ({row:i+2, date:r[0], titular:r[2], desc:r[3]||"", razon:parseRazon(r[4]), amt:Number(r[5])||0, orig:num(r[9]),
+      split:{Sergio:num(r[10])||0, Abi:num(r[11])||0, Joint:num(r[12])||0},
+      owner:r[6]||r[2]||"Sergio", key:r[7]||"", period:r[8]||"(sin periodo)", fuente:r[1]||""}))
+      .filter(r => r.key);
   const periods = [...new Set(rows.map(r=>r.period))].sort().reverse();
   const cur = $("period").value;
   $("period").innerHTML = periods.map(p=>`<option>${esc(p)}</option>`).join("");
@@ -99,32 +124,126 @@ async function load() {
   render();
 }
 
+const r2 = n => Math.round(n*100)/100;
+const shares = r => r.owner==="Split" ? r.split : {Sergio:r.owner==="Sergio"?r.amt:0, Abi:r.owner==="Abi"?r.amt:0, Joint:r.owner==="Joint"?r.amt:0};
+const inOwner = (r,o) => r.owner==="Split" ? Math.abs(r.split[o])>0.004 : r.owner===o;
+const drafts = new Map();          // row -> {v:[S,A,J], t:[touched box indexes in order]}
+let editRow = null;
+const ICON_SPLIT = '<svg viewBox="0 0 24 24"><path d="M6 3v6a4 4 0 0 0 4 4h4a4 4 0 0 1 4 4v4"/><path d="M18 3v6a4 4 0 0 1-4 4"/><path d="M15 6l3-3 3 3M15 18l3 3 3-3" transform="translate(-3 0)"/></svg>';
+const ICON_PEN = '<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+
 function render() {
   const p = $("period").value, inP = rows.filter(r => r.period === p);
-  const sum = o => inP.filter(r=>r.owner===o).reduce((a,r)=>a+r.amt,0);
+  const sum = o => inP.reduce((a,r)=>a+shares(r)[o],0);
   $("tS").textContent = money(sum("Sergio")); $("tA").textContent = money(sum("Abi")); $("tJ").textContent = money(sum("Joint"));
-  $("chips").innerHTML = ["Todos",...OWN].map(f => `<button class="chip ${f===filter?"on":""}" data-f="${f}">${f==="Todos"?"Todos ("+inP.length+")":f+" ("+inP.filter(r=>r.owner===f).length+")"}</button>`).join("");
-  const shown = inP.filter(r => (filter==="Todos" || r.owner===filter) && (srcFilter==="Todas" || r.fuente===srcFilter)).sort((a,b)=> (b.date>a.date?1:b.date<a.date?-1:b.row-a.row));
-  $("list").innerHTML = shown.map(r => `
-    <div class="row ${CLS[r.owner]}" data-row="${r.row}">
-      <div class="top"><span class="date">${esc(fmtDate(r.date))} · ${esc(r.fuente)} · ${esc(r.titular||"")}</span><span class="amt ${r.amt<0?"neg":""}">${money(r.amt)}</span></div>
+  $("chips").innerHTML = ["Todos",...OWN].map(f => `<button class="chip ${f===filter?"on":""}" data-f="${f}">${f==="Todos"?"Todos ("+inP.length+")":f+" ("+inP.filter(r=>inOwner(r,f)).length+")"}</button>`).join("");
+  const shown = inP.filter(r => (filter==="Todos" || inOwner(r,filter)) && (srcFilter==="Todas" || r.fuente===srcFilter)).sort((a,b)=> (b.date>a.date?1:b.date<a.date?-1:b.row-a.row));
+  $("list").innerHTML = shown.map(rowHtml).join("") || `<p style="color:var(--muted);text-align:center">Sin transacciones.</p>`;
+  if (editRow!==null) { const i=document.querySelector(`.row[data-row="${editRow}"] .amtedit input`); if (i) { i.focus(); i.select(); } }
+}
+
+function rowHtml(r) {
+  const edited = r.orig!==null && Math.abs(r.orig-r.amt)>0.004, isSplit = r.owner==="Split", d = drafts.get(r.row);
+  const amtHtml = editRow===r.row
+    ? `<span class="amtedit"><input type="number" step="0.01" inputmode="decimal" value="${r.amt}" data-amtin><button data-amtsave class="go">✓</button><button data-amtcancel>✕</button></span>`
+    : `<span class="amtbox">${edited?`<span class="orig" title="Monto original">${money(r.orig)}</span>`:""}<span class="amt ${r.amt<0?"neg":""}">${money(r.amt)}</span><button class="pen" data-pen title="Editar monto" aria-label="Editar monto">${ICON_PEN}</button></span>`;
+  let panel = "";
+  if (d) {
+    const tot = d.v.reduce((a,x)=>a+x,0), ok = Math.abs(tot-r.amt)<0.005;
+    panel = `<div class="splitrow">${d.v.map((v,i)=>`<input type="number" step="0.01" inputmode="decimal" data-si="${i}" value="${v}" aria-label="${OWN[i]}">`).join("")}<span></span>
+      <div class="splitfoot ${ok?"ok":"bad"}"><span>Suma <b data-sum>${money(tot)}</b> / ${money(r.amt)}</span><span><button data-splitcancel>Cancelar</button> <button class="go" data-splitsave ${ok?"":"disabled"}>Guardar</button></span></div></div>`;
+  }
+  const sh = isSplit && !d ? `<div class="shares">${OWN.filter(o=>Math.abs(r.split[o])>0.004).map(o=>`<span class="${CLS[o]}">${o} ${money(r.split[o])}</span>`).join("")}</div>` : "";
+  return `
+    <div class="row ${isSplit?"x":CLS[r.owner]}" data-row="${r.row}">
+      <div class="top"><span class="date">${esc(fmtDate(r.date))} · ${esc(r.fuente)} · ${esc(r.titular||"")}</span>${amtHtml}</div>
       <div class="razon">${r.razon.url ? `<a href="${esc(r.razon.url)}" target="_blank" rel="noopener">${esc(r.razon.text)}</a>` : esc(r.razon.text)}</div>
-      ${r.razon.text !== r.desc ? `<div class="desc">${esc(r.desc)}</div>` : ""}
-      <div class="seg">${OWN.map(o=>`<button class="${CLS[o]} ${o===r.owner?"on":""}" data-o="${o}">${o}</button>`).join("")}</div>
-    </div>`).join("") || `<p style="color:var(--muted);text-align:center">Sin transacciones.</p>`;
+      ${r.razon.text !== r.desc ? `<div class="desc">${esc(r.desc)}</div>` : ""}${sh}
+      <div class="seg">${OWN.map(o=>`<button class="${CLS[o]} ${o===r.owner?"on":""}" data-o="${o}">${o}</button>`).join("")}<button class="splitbtn ${d||isSplit?"on":""}" data-split title="Dividir" aria-label="Dividir">${ICON_SPLIT}</button></div>
+      ${panel}
+    </div>`;
 }
 
-async function setOwner(rowNum, owner) {
+// write helper: verifies the row still holds the same transaction, then batch-writes cells
+async function writeCells(r, cells) {            // cells: {G:"Sergio", F:12.5, ...}
+  const chk = await g(`/values/${TAB}!H${r.row}`);
+  if ((chk.values?.[0]?.[0]) !== r.key) { const e = new Error("La hoja cambió, recargando…"); e.reload = true; throw e; }
+  await g(`/values:batchUpdate`, {method:"POST", body:JSON.stringify({valueInputOption:"RAW", data:Object.entries(cells).map(([c,v])=>({range:`${TAB}!${c}${r.row}`, values:[[v]]}))})});
+}
+async function commit(r, patch, cells) {          // optimistic update with rollback
+  const prev = {...r, split:{...r.split}}; Object.assign(r, patch); render();
+  try { await writeCells(r, cells); }
+  catch(e) { Object.assign(r, prev); render(); err(e.message); if (e.reload) load(); }
+}
+
+function setOwner(rowNum, owner) {
   const r = rows.find(x=>x.row===rowNum); if (!r || r.owner===owner) return;
-  const prev = r.owner; r.owner = owner; render();       // optimistic
-  try {
-    const chk = await g(`/values/${TAB}!H${rowNum}`);     // guard: row must still be the same transaction
-    if ((chk.values?.[0]?.[0]) !== r.key) throw new Error("La hoja cambió, recargando…");
-    await g(`/values/${TAB}!G${rowNum}?valueInputOption=RAW`, {method:"PUT", body:JSON.stringify({values:[[owner]]})});
-  } catch(e) { r.owner = prev; render(); err(e.message); if (/cambió/.test(e.message)) load(); }
+  drafts.delete(rowNum);
+  commit(r, {owner, split:{Sergio:0,Abi:0,Joint:0}}, {G:owner, K:"", L:"", M:""});
 }
 
-$("list").addEventListener("click", e => { const b = e.target.closest("button[data-o]"); if (b) setOwner(+b.closest(".row").dataset.row, b.dataset.o); });
+function toggleSplit(rowNum) {
+  const r = rows.find(x=>x.row===rowNum); if (!r) return;
+  if (drafts.has(rowNum)) drafts.delete(rowNum);
+  else drafts.set(rowNum, {v: r.owner==="Split" ? OWN.map(o=>r.split[o]) : OWN.map(o=>o===r.owner?r.amt:0), t:[]});
+  render();
+}
+
+function splitInput(rowEl, i, val) {
+  const rowNum = +rowEl.dataset.row, r = rows.find(x=>x.row===rowNum), d = drafts.get(rowNum), tot = r.amt;
+  let x = parseFloat(val); x = isNaN(x) ? 0 : r2(x);
+  d.v[i] = x; if (!d.t.includes(i)) d.t.push(i);
+  if (d.t.length === 1) {
+    const rest = Math.round((tot - x) * 100);
+    if (i === 0) { d.v[1] = 0; d.v[2] = rest/100; }                  // Sergio first -> Joint gets the remainder
+    else if (i === 1) { d.v[0] = 0; d.v[2] = rest/100; }             // Abi first -> Joint gets the remainder
+    else { const h = Math.trunc(rest/2); d.v[0] = h/100; d.v[1] = (rest-h)/100; }   // Joint first -> rest split equally S/A
+  } else if (d.t.length === 2) {                                      // second box -> remainder to the third
+    const third = [0,1,2].find(k => !d.t.includes(k));
+    d.v[third] = r2(tot - d.v[d.t[0]] - d.v[d.t[1]]);
+  }
+  rowEl.querySelectorAll("input[data-si]").forEach((inp,k) => { if (k !== i) inp.value = d.v[k]; });
+  const total = r2(d.v.reduce((a,b)=>a+b,0)), ok = Math.abs(total - tot) < 0.005, foot = rowEl.querySelector(".splitfoot");
+  rowEl.querySelector("[data-sum]").textContent = money(total); foot.className = "splitfoot " + (ok?"ok":"bad"); rowEl.querySelector("[data-splitsave]").disabled = !ok;
+}
+
+function saveSplit(rowNum) {
+  const r = rows.find(x=>x.row===rowNum), d = drafts.get(rowNum); if (!r || !d) return;
+  drafts.delete(rowNum);
+  commit(r, {owner:"Split", split:{Sergio:d.v[0], Abi:d.v[1], Joint:d.v[2]}}, {G:"Split", K:d.v[0], L:d.v[1], M:d.v[2]});
+}
+
+function saveAmount(rowEl) {
+  const r = rows.find(x=>x.row===+rowEl.dataset.row), v = parseFloat(rowEl.querySelector("[data-amtin]").value);
+  editRow = null; if (!r || isNaN(v)) return render();
+  const nv = r2(v); if (nv === r.amt) return render();
+  const orig = r.orig===null ? r.amt : r.orig, back = Math.abs(nv-orig) < 0.005;
+  const cells = {F:nv, J: back ? "" : orig}, patch = {amt:nv, orig: back ? null : orig};
+  if (r.owner === "Split" && r.amt !== 0) {          // keep split proportions, remainder on the last non-zero share
+    const f = nv / r.amt, sp = {Sergio:r2(r.split.Sergio*f), Abi:r2(r.split.Abi*f), Joint:r2(r.split.Joint*f)};
+    const last = ["Joint","Abi","Sergio"].find(o => Math.abs(r.split[o])>0.004) || "Joint";
+    sp[last] = r2(sp[last] + nv - (sp.Sergio+sp.Abi+sp.Joint));
+    patch.split = sp; Object.assign(cells, {K:sp.Sergio, L:sp.Abi, M:sp.Joint});
+  }
+  drafts.delete(r.row); commit(r, patch, cells);
+}
+
+$("list").addEventListener("click", e => {
+  const rowEl = e.target.closest(".row"); if (!rowEl) return; const n = +rowEl.dataset.row;
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.o) setOwner(n, b.dataset.o);
+  else if (b.hasAttribute("data-split")) toggleSplit(n);
+  else if (b.hasAttribute("data-splitsave")) saveSplit(n);
+  else if (b.hasAttribute("data-splitcancel")) { drafts.delete(n); render(); }
+  else if (b.hasAttribute("data-pen")) { editRow = n; render(); }
+  else if (b.hasAttribute("data-amtsave")) saveAmount(rowEl);
+  else if (b.hasAttribute("data-amtcancel")) { editRow = null; render(); }
+});
+$("list").addEventListener("input", e => { const i = e.target.closest("input[data-si]"); if (i) splitInput(i.closest(".row"), +i.dataset.si, i.value); });
+$("list").addEventListener("keydown", e => {
+  const i = e.target.closest("input[data-amtin]"); if (!i) return;
+  if (e.key === "Enter") saveAmount(i.closest(".row")); else if (e.key === "Escape") { editRow = null; render(); }
+});
 $("chips").addEventListener("click", e => { const b = e.target.closest(".chip"); if (b) { filter = b.dataset.f; render(); } });
 $("period").addEventListener("change", render);
 $("source").addEventListener("change", () => { srcFilter = $("source").value; render(); });
