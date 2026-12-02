@@ -52,7 +52,7 @@
   .amtedit { display:flex; gap:6px; align-items:center; }
   .amtedit input { width:110px; padding:6px 8px; font-weight:700; }
   .amtedit button { padding:6px 10px; }
-  .row.x { --c:#a78bfa; }
+  .row.x { border-left-color:transparent; background:var(--bar) left/5px 100% no-repeat border-box, var(--card); background-origin:border-box; }
   .cell { display:flex; flex-direction:column; gap:4px; min-width:0; } .cell button { width:100%; }
   .samt { text-align:center; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--muted); }
   .shares { display:flex; gap:10px; flex-wrap:wrap; margin-top:6px; font-size:13px; font-variant-numeric:tabular-nums; }
@@ -146,6 +146,11 @@ function render() {
   if (editRow!==null) { const i=document.querySelector(`.row[data-row="${editRow}"] .amtedit input`); if (i) { i.focus(); i.select(); } }
 }
 
+function barStyle(r) {
+  const cols = OWN.filter(o => Math.abs(r.split[o]) > 0.004).map(o => `var(--${CLS[o]})`);
+  const n = cols.length || 1, st = (cols.length ? cols : ["#a78bfa"]).map((c,i) => `${c} ${i*100/n}% ${(i+1)*100/n}%`);
+  return `--bar:linear-gradient(to bottom,${st.join(",")})`;
+}
 function rowHtml(r) {
   const edited = r.orig!==null && Math.abs(r.orig-r.amt)>0.004, isSplit = r.owner==="Split", d = drafts.get(r.row);
   const amtHtml = editRow===r.row
@@ -160,7 +165,7 @@ function rowHtml(r) {
   const btn = o => { const on = isSplit ? Math.abs(r.split[o])>0.004 : o===r.owner;
     return `<div class="cell"><button class="${CLS[o]} ${on?"on":""}" data-o="${o}">${o}</button>${isSplit && !d && on ? `<small class="samt">${money(r.split[o])}</small>` : ""}</div>`; };
   return `
-    <div class="row ${isSplit?"x":CLS[r.owner]}" data-row="${r.row}">
+    <div class="row ${isSplit?"x":CLS[r.owner]}" data-row="${r.row}"${isSplit?` style="${barStyle(r)}"`:""}>
       <div class="top"><span class="date">${esc(fmtDate(r.date))} · ${esc(r.fuente)} · ${esc(r.titular||"")}</span>${amtHtml}</div>
       <div class="razon">${r.razon.url ? `<a href="${esc(r.razon.url)}" target="_blank" rel="noopener">${esc(r.razon.text)}</a>` : esc(r.razon.text)}</div>
       ${r.razon.text !== r.desc ? `<div class="desc">${esc(r.desc)}</div>` : ""}${sh}
