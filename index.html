@@ -32,7 +32,8 @@
   .razon { margin:3px 0 2px; word-break:break-word; }
   .razon a { color:#7dd3fc; }
   .desc { color:var(--muted); font-size:12px; word-break:break-word; }
-  .seg { display:grid; grid-template-columns:repeat(3,1fr) 46px; gap:6px; margin-top:9px; }
+  .seg { display:grid; grid-template-columns:repeat(3,1fr) 46px; gap:6px; margin-top:9px; align-items:start; }
+  .seg .splitbtn { height:46px; }
   .seg .splitbtn { padding:0; display:flex; align-items:center; justify-content:center; }
   .seg .splitbtn.on { background:var(--txt); color:var(--bg); border-color:var(--txt); }
   .splitbtn svg, .pen svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
@@ -52,6 +53,8 @@
   .amtedit input { width:110px; padding:6px 8px; font-weight:700; }
   .amtedit button { padding:6px 10px; }
   .row.x { --c:#a78bfa; }
+  .cell { display:flex; flex-direction:column; gap:4px; min-width:0; } .cell button { width:100%; }
+  .samt { text-align:center; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; color:var(--muted); }
   .shares { display:flex; gap:10px; flex-wrap:wrap; margin-top:6px; font-size:13px; font-variant-numeric:tabular-nums; }
   .shares span::before { content:""; display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:4px; background:var(--c); }
   .shares .s { --c:var(--s); } .shares .a { --c:var(--a); } .shares .j { --c:var(--j); }
@@ -152,13 +155,15 @@ function rowHtml(r) {
     panel = `<div class="splitrow">${d.v.map((v,i)=>`<input type="number" step="0.01" inputmode="decimal" data-si="${i}" value="${v}" aria-label="${OWN[i]}">`).join("")}<span></span>
       <div class="splitfoot"><span></span><span><button data-splitcancel>Cancelar</button> <button class="go" data-splitsave>Guardar</button></span></div></div>`;
   }
-  const sh = isSplit && !d ? `<div class="shares">${OWN.filter(o=>Math.abs(r.split[o])>0.004).map(o=>`<span class="${CLS[o]}">${o} ${money(r.split[o])}</span>`).join("")}</div>` : "";
+  const sh = "";
+  const btn = o => { const on = isSplit ? Math.abs(r.split[o])>0.004 : o===r.owner;
+    return `<div class="cell"><button class="${CLS[o]} ${on?"on":""}" data-o="${o}">${o}</button>${isSplit && !d && on ? `<small class="samt">${money(r.split[o])}</small>` : ""}</div>`; };
   return `
     <div class="row ${isSplit?"x":CLS[r.owner]}" data-row="${r.row}">
       <div class="top"><span class="date">${esc(fmtDate(r.date))} · ${esc(r.fuente)} · ${esc(r.titular||"")}</span>${amtHtml}</div>
       <div class="razon">${r.razon.url ? `<a href="${esc(r.razon.url)}" target="_blank" rel="noopener">${esc(r.razon.text)}</a>` : esc(r.razon.text)}</div>
       ${r.razon.text !== r.desc ? `<div class="desc">${esc(r.desc)}</div>` : ""}${sh}
-      <div class="seg">${OWN.map(o=>`<button class="${CLS[o]} ${o===r.owner?"on":""}" data-o="${o}">${o}</button>`).join("")}<button class="splitbtn ${d||isSplit?"on":""}" data-split title="Dividir" aria-label="Dividir">${ICON_SPLIT}</button></div>
+      <div class="seg">${OWN.map(btn).join("")}<button class="splitbtn ${d||isSplit?"on":""}" data-split title="Dividir" aria-label="Dividir">${ICON_SPLIT}</button></div>
       ${panel}
     </div>`;
 }
