@@ -190,14 +190,14 @@ function setOwner(rowNum, owner) {
 function toggleSplit(rowNum) {
   const r = rows.find(x=>x.row===rowNum); if (!r) return;
   if (drafts.has(rowNum)) drafts.delete(rowNum);
-  else drafts.set(rowNum, {v: r.owner==="Split" ? OWN.map(o=>r.split[o]) : OWN.map(o=>o===r.owner?r.amt:0), t:[]});
+  else { const v = r.owner==="Split" ? OWN.map(o=>r.split[o]) : OWN.map(o=>o===r.owner?r.amt:0); drafts.set(rowNum, {v, t:[], filled0: v.every(x => Math.abs(x) > 0.004)}); }
   render();
 }
 
 function splitInput(rowEl, i, val) {
   const rowNum = +rowEl.dataset.row, r = rows.find(x=>x.row===rowNum), d = drafts.get(rowNum), tot = r.amt;
   let x = parseFloat(val); x = isNaN(x) ? 0 : r2(x);
-  const filled = d.v.every(v => Math.abs(v) > 0.004), nt = d.t.length;   // state BEFORE this edit
+  const filled = d.filled0, nt = d.t.filter(k => k !== i).length;   // filled0: all 3 boxes had values when opened; nt: OTHER boxes already edited (re-typing the same box doesn't count)
   d.v[i] = x; d.t = d.t.filter(k => k !== i).concat(i);
   if (nt === 0 && !filled) {                                          // first edit on a fresh split
     const rest = Math.round((tot - x) * 100);
