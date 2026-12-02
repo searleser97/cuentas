@@ -118,6 +118,7 @@ async function load() {
       split:{Sergio:num(r[10])||0, Abi:num(r[11])||0, Joint:num(r[12])||0},
       owner:r[6]||r[2]||"Sergio", key:r[7]||"", period:r[8]||"(sin periodo)", fuente:r[1]||""}))
       .filter(r => r.key);
+  rows.forEach(r => { if (r.owner==="Split") { const who = OWN.filter(o => Math.abs(r.split[o])>0.004); if (who.length===1) { r.owner = who[0]; r.split = {Sergio:0,Abi:0,Joint:0}; } } });
   const periods = [...new Set(rows.map(r=>r.period))].sort().reverse();
   const cur = $("period").value;
   $("period").innerHTML = periods.map(p=>`<option>${esc(p)}</option>`).join("");
@@ -218,6 +219,8 @@ function splitInput(rowEl, i, val) {
 function saveSplit(rowNum) {
   const r = rows.find(x=>x.row===rowNum), d = drafts.get(rowNum); if (!r || !d) return;
   drafts.delete(rowNum);
+  const who = OWN.filter((o,i) => Math.abs(d.v[i]) > 0.004);
+  if (who.length === 1) return commit(r, {owner:who[0], split:{Sergio:0,Abi:0,Joint:0}}, {G:who[0], K:"", L:"", M:""});   // one participant = plain owner
   commit(r, {owner:"Split", split:{Sergio:d.v[0], Abi:d.v[1], Joint:d.v[2]}}, {G:"Split", K:d.v[0], L:d.v[1], M:d.v[2]});
 }
 
