@@ -66,6 +66,7 @@
   #login button { background:#fff; color:#111; font-weight:600; padding:13px 20px; }
   #msg { position:fixed; left:12px; right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); background:#7f1d1d; padding:10px 12px; border-radius:10px; display:none; z-index:9; }
   .hide { display:none !important; }
+  #chooser button { display:block; width:100%; max-width:360px; margin:8px auto; padding:12px; }
   .addwrap { max-width:720px; margin:0 auto; padding:10px 12px 0; }
   .addwrap .addbtn { width:100%; padding:12px; }
   .addwrap + main { padding-top:10px; }
@@ -98,6 +99,7 @@
     <div class="chips" id="chips"></div>
   </header>
   <p id="setup" style="display:none;text-align:center;color:var(--muted)"><span id="setupmsg"></span></p>
+  <div id="chooser" class="hide" style="text-align:center;padding:16px;color:var(--muted)"></div>
   <div class="addwrap"><button id="addopen" class="addbtn">+ Add manual entry</button></div>
   <main id="list"></main>
 </div>
@@ -164,16 +166,52 @@ async function buildSheet() {
     {repeatCell:{range:{sheetId:tid, startRowIndex:0, endRowIndex:1}, cell:{userEnteredFormat:{textFormat:{bold:true}}}, fields:"userEnteredFormat.textFormat.bold"}}]})});
   return sid;
 }
+const CHOICE_KEY = "cuentas.sheetChoice", NOTED_KEY = "cuentas.sharedNoted";
+const fmtMod = t => t ? new Date(t).toLocaleDateString("en-US",{year:"numeric",month:"short",day:"numeric"}) : "";
+const critical = e => /not enabled|denied|Sesión/.test(e.message);
+async function driveList(q) { const r = await gapi(`${DRIVE}/files?` + new URLSearchParams({q, fields:"files(id,name,modifiedTime,owners(displayName))", orderBy:"createdTime", pageSize:"20", spaces:"drive"})); return (await r.json()).files || []; }
+async function readCfg(id) { try { return (await (await gapi(`${DRIVE}/files/${id}?alt=media`)).json()).spreadsheetId || null; } catch(e) { if (critical(e)) throw e; return null; } }
+function chooseSheet(cands) {   // resolves with the chosen candidate; never guesses
+  return new Promise(res => {
+    const box = $("chooser");
+    box.innerHTML = `<p>More than one spreadsheet was found. Which one should be used?</p>` + cands.map((c,i) => `<button type="button" data-i="${i}">${esc(c.shared ? "Shared by " + (c.owner || "someone") : "Your own sheet")}${c.modified ? " · modified " + esc(fmtMod(c.modified)) : ""}</button>`).join("");
+    box.classList.remove("hide");
+    box.onclick = e => { const b = e.target.closest("button[data-i]"); if (!b) return; box.classList.add("hide"); box.innerHTML = ""; res(cands[+b.dataset.i]); };
+  });
+}
 async function ensureSetup() {
   if (window.CFG.SHEET_ID) return window.CFG.SHEET_ID;               // optional override (owner migration)
-  let folder = await driveFind(`name='${qs(FOLDER)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
-  if (!folder) folder = (await (await gapi(`${DRIVE}/files?fields=id`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name:FOLDER, mimeType:"application/vnd.google-apps.folder"})})).json()).id;
-  const cfgId = await driveFind(`name='${CONFIG_NAME}' and '${folder}' in parents and trashed=false`);
-  let sid = null;
-  if (cfgId) { try { sid = (await (await gapi(`${DRIVE}/files/${cfgId}?alt=media`)).json()).spreadsheetId || null; } catch(e) { if (/not enabled|denied|Sesión/.test(e.message)) throw e; } }
-  if (sid && !(await alive(sid))) sid = null;
-  if (!sid) sid = await driveFind(`name='${qs(SHEET_NAME)}' and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false`);
+  const cands = [], add = c => { if (c.sid && !cands.some(x => x.sid === c.sid)) cands.push(c); };
+  // (1) spreadsheets shared with the user: via a shared cuentas-config.json, then by sheet name
+  for (const f of await driveList(`name='${CONFIG_NAME}' and sharedWithMe and trashed=false`)) {
+    const sid = await readCfg(f.id);
+    if (sid && await alive(sid)) add({sid, shared:true, owner:f.owners?.[0]?.displayName, modified:f.modifiedTime});
+  }
+  for (const f of await driveList(`name='${qs(SHEET_NAME)}' and mimeType='application/vnd.google-apps.spreadsheet' and sharedWithMe and trashed=false`))
+    add({sid:f.id, shared:true, owner:f.owners?.[0]?.displayName, modified:f.modifiedTime});
+  // (2) the user's own Drive
+  const own = `'me' in owners and trashed=false`;
+  let folder = (await driveFind(`name='${qs(FOLDER)}' and mimeType='application/vnd.google-apps.folder' and ${own}`));
+  let cfgId = folder ? await driveFind(`name='${CONFIG_NAME}' and '${folder}' in parents and ${own}`) : null;
+  let ownSid = cfgId ? await readCfg(cfgId) : null;
+  if (ownSid && !(await alive(ownSid))) ownSid = null;
+  if (!ownSid) { const f = (await driveList(`name='${qs(SHEET_NAME)}' and mimeType='application/vnd.google-apps.spreadsheet' and ${own}`))[0]; if (f) ownSid = f.id; }
+  if (ownSid) add({sid:ownSid, shared:false, modified:null});
+  // (3) pick: one candidate -> use it; several -> remembered choice or chooser; none -> create
+  let pick = null;
+  if (cands.length === 1) pick = cands[0];
+  else if (cands.length > 1) {
+    const saved = localStorage.getItem(CHOICE_KEY);
+    pick = cands.find(c => c.sid === saved) || await chooseSheet(cands);
+    localStorage.setItem(CHOICE_KEY, pick.sid);
+  }
+  if (pick?.shared) {
+    if (localStorage.getItem(NOTED_KEY) !== pick.sid) { localStorage.setItem(NOTED_KEY, pick.sid); err("Using the sheet shared by " + (pick.owner || "another account")); }
+    return pick.sid;                                                  // never create or write anything when using a shared sheet
+  }
+  let sid = pick?.sid;
   if (!sid) { $("setupmsg").textContent = "Creating your spreadsheet…"; sid = await buildSheet(); }
+  if (!folder) folder = (await (await gapi(`${DRIVE}/files?fields=id`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name:FOLDER, mimeType:"application/vnd.google-apps.folder"})})).json()).id;
   const body = JSON.stringify({spreadsheetId:sid});
   if (cfgId) await gapi(`${UPLOAD}/files/${cfgId}?uploadType=media`, {method:"PATCH", headers:{"Content-Type":"application/json"}, body});
   else {
