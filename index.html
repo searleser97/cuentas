@@ -80,6 +80,10 @@
   #addform .acts button.go { background:var(--txt); color:var(--bg); }
   #addform .acts button:disabled { opacity:.4; }
   #addok { color:#4ade80; margin:8px 0 0; } #adderr { color:#f87171; margin:8px 0 0; }
+  .addwrap .upbtn { margin-top:8px; background:var(--card); color:var(--txt); border:1px solid var(--line); }
+  #upbox { margin-top:10px; font-size:14px; } #uplist { list-style:none; margin:0; padding:0; }
+  #uplist li { padding:5px 0; word-break:break-word; } #uplist .ok { color:#4ade80; } #uplist .bad { color:#f87171; }
+  #upstatus { color:var(--muted); margin:8px 0; } #uprefresh { width:100%; padding:10px; }
   .del { color:#f87171; font-size:13px; padding:6px 10px; margin-top:8px; background:transparent; }
 </style>
 </head>
@@ -100,7 +104,14 @@
   </header>
   <p id="setup" style="display:none;text-align:center;color:var(--muted)"><span id="setupmsg"></span></p>
   <div id="chooser" class="hide" style="text-align:center;padding:16px;color:var(--muted)"></div>
-  <div class="addwrap"><button id="addopen" class="addbtn">+ Add manual entry</button></div>
+  <div class="addwrap"><button id="addopen" class="addbtn">+ Add manual entry</button>
+    <button id="upopen" class="addbtn upbtn">Upload statement</button>
+    <input type="file" id="upfile" accept=".csv,.pdf,text/csv,application/pdf" multiple class="hide">
+    <div id="upbox" class="hide">
+      <ul id="uplist"></ul>
+      <p id="upstatus"></p>
+      <button id="uprefresh" type="button">Refresh status</button>
+    </div></div>
   <main id="list"></main>
 </div>
 <p style="text-align:center;font-size:13px;color:var(--muted);margin:16px 0"><a href="privacy.html" style="color:var(--muted)">Privacy Policy</a> · <a href="terms.html" style="color:var(--muted)">Terms of Service</a></p>
@@ -435,6 +446,69 @@ $("addcancel").addEventListener("click", () => $("addov").classList.add("hide"))
 $("addov").addEventListener("click", e => { if (e.target === $("addov")) $("addov").classList.add("hide"); });
 $("fPer").addEventListener("change", () => { const n = $("fPer").value === "__new"; $("fPerNew").classList.toggle("hide", !n); if (n) $("fPerNew").focus(); });
 $("addform").addEventListener("submit", saveManual);
+
+// ---- upload statements to the Drive inbox folder ----
+const UP_MAX = 25*1024*1024, UP_TYPES = {csv:"text/csv", pdf:"application/pdf"}, STATUS_NAME = "status.txt", STALE_MS = 30*60*1000;
+const upExt = n => (/\.([a-z0-9]+)$/i.exec(n) || [])[1]?.toLowerCase() || "";
+function upCheck(f) {   // -> error text or null
+  if (!UP_TYPES[upExt(f.name)]) return "only .csv and .pdf files are accepted";
+  if (f.size > UP_MAX) return "larger than 25 MB";
+  return null;
+}
+async function findInbox() {   // folder holding cuentas-config.json (own or shared), else a folder named FOLDER
+  const cfgs = (await (await gapi(`${DRIVE}/files?` + new URLSearchParams({q:`name='${CONFIG_NAME}' and trashed=false`, fields:"files(parents)", pageSize:"20", spaces:"drive"}))).json()).files || [];
+  for (const p of cfgs.flatMap(f => f.parents || [])) {
+    const m = await (await gapi(`${DRIVE}/files/${p}?fields=id,name,mimeType,trashed`)).json().catch(() => null);
+    if (m && m.name === FOLDER && !m.trashed) return m.id;
+  }
+  return await driveFind(`name='${qs(FOLDER)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+}
+async function uploadFile(folder, f) {
+  const bd = "cuentasup" + rid(), meta = JSON.stringify({name:f.name, parents:[folder], mimeType:UP_TYPES[upExt(f.name)]});
+  const body = new Blob([`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${bd}\r\nContent-Type: ${UP_TYPES[upExt(f.name)]}\r\n\r\n`, f, `\r\n--${bd}--`]);
+  return (await (await gapi(`${UPLOAD}/files?uploadType=multipart&fields=id,name`, {method:"POST", headers:{"Content-Type":"multipart/related; boundary="+bd}, body})).json()).id;
+}
+function upStatusText(st, since, now) {   // st: {text, modified(ms)} or null; since: last upload time (ms) or 0
+  if (!st || !st.modified || now - st.modified > STALE_MS) return "The desktop app on the computer is not running; your file is saved and will be imported when it is back";
+  if (since && st.modified < since) return "Waiting for the desktop agent";
+  const last = (st.text || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean).pop() || "";
+  return "Last checked " + new Date(st.modified).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}) + (last ? " · " + last : "");
+}
+const upImported = (st, since) => !!st && st.modified >= since && /\b(import(ed)?|finished|done)\b/i.test((st.text || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean).pop() || "");
+async function readStatus(folder) {
+  const f = (await (await gapi(`${DRIVE}/files?` + new URLSearchParams({q:`name='${STATUS_NAME}' and '${folder}' in parents and trashed=false`, fields:"files(id,modifiedTime)", orderBy:"modifiedTime desc", pageSize:"1", spaces:"drive"}))).json()).files?.[0];
+  if (!f) return null;
+  return {modified:Date.parse(f.modifiedTime), text: await (await gapi(`${DRIVE}/files/${f.id}?alt=media`)).text()};
+}
+let upFolder = null, upSince = 0, upReloaded = 0;
+async function refreshStatus() {
+  try {
+    upFolder = upFolder || await findInbox();
+    if (!upFolder) { $("upstatus").textContent = "Cuentas inbox folder not found in Drive."; return; }
+    const st = await readStatus(upFolder);
+    $("upstatus").textContent = upStatusText(st, upSince, Date.now());
+    if (upSince && upImported(st, upSince) && st.modified !== upReloaded) { upReloaded = st.modified; await load(); }
+  } catch(e) { $("upstatus").textContent = "Could not read status: " + e.message; }
+}
+async function uploadFiles(files) {
+  $("upbox").classList.remove("hide"); const ul = $("uplist"); ul.innerHTML = "";
+  const items = files.map(f => { const li = document.createElement("li"); ul.appendChild(li); return li; });
+  let folder = null, okCount = 0;
+  try { folder = upFolder = upFolder || await findInbox(); } catch(e) { items.forEach(li => { li.className = "bad"; li.textContent = "✗ Could not open the inbox folder: " + e.message; }); return; }
+  if (!folder) { items.forEach(li => { li.className = "bad"; li.textContent = "✗ Cuentas inbox folder not found in Drive."; }); return; }
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i], li = items[i], bad = upCheck(f);
+    if (bad) { li.className = "bad"; li.textContent = `✗ ${f.name}: ${bad}`; continue; }
+    li.textContent = `⏳ ${f.name}: uploading…`;
+    try { await uploadFile(folder, f); li.className = "ok"; li.textContent = `✓ ${f.name}: uploaded`; okCount++; }
+    catch(e) { li.className = "bad"; li.textContent = `✗ ${f.name}: ${e.message}`; }
+  }
+  if (okCount) { upSince = Date.now() - 2000; await refreshStatus(); }
+}
+$("upopen").addEventListener("click", () => $("upfile").click());
+$("upfile").addEventListener("change", () => { const fs = [...$("upfile").files]; $("upfile").value = ""; if (fs.length) uploadFiles(fs); });
+$("uprefresh").addEventListener("click", refreshStatus);
+// ---- end upload ----
 
 function showLogin(){ $("login").classList.remove("hide"); $("app").classList.add("hide"); $("blocked").classList.add("hide"); }
 function showBlocked(kind){   // kind: "noaccess" | "retry"; hides all data UI
