@@ -422,10 +422,27 @@ async function checkAccess() {
     return "retry";
   } catch(e) { return "retry"; }
 }
+// TEMPORARY UI guard (replaced by the Household settings card, cuentas#9): only SHA-256 hashes of lowercase emails are stored.
+const ALLOWED_HASHES = ['0cb4221a0b172fceb657382471e4e62075b31ab19b16a7d7c3b23af8d33d709e', 'c223170b24b422c23c538e43e8d37cc7773a0401e6323de2aacff605ca67c53e'];
+async function emailAllowed() {   // "ok" | "noaccess" | "retry" | "login"
+  try {
+    const r = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {headers:{Authorization:"Bearer "+token}});
+    if (r.status === 401 || r.status === 403) { token = null; sessionStorage.removeItem("tok"); showLogin(); return "login"; }
+    if (!r.ok) return "retry";
+    const email = String((await r.json()).email || "").trim().toLowerCase();
+    const h = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(email)))).map(b => b.toString(16).padStart(2, "0")).join("");
+    if (email && ALLOWED_HASHES.includes(h)) return "ok";
+    const t = token; token = null; sessionStorage.removeItem("tok");
+    if (t && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(t, () => {});
+    return "noaccess";
+  } catch(e) { return "retry"; }
+}
 async function start(){
   if (setupBusy) return; setupBusy = true;
+  $("login").classList.add("hide"); $("blocked").classList.add("hide"); $("app").classList.add("hide");
+  const ea = await emailAllowed();
+  if (ea !== "ok") { setupBusy = false; if (ea !== "login") showBlocked(ea); return; }
   if (SHEET_ID) {
-    $("login").classList.add("hide"); $("blocked").classList.add("hide"); $("app").classList.add("hide");
     const a = await checkAccess();
     if (a !== "ok") { setupBusy = false; if (a !== "login") showBlocked(a); return; }
   }
@@ -436,7 +453,7 @@ async function start(){
   finally { setupBusy = false; }
 }
 function initAuth(){
-  tokenClient = google.accounts.oauth2.initTokenClient({ client_id:CLIENT_ID, scope:"https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive",
+  tokenClient = google.accounts.oauth2.initTokenClient({ client_id:CLIENT_ID, scope:"openid email https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive",
     callback: resp => { if (resp.error) return err(resp.error); token = resp.access_token; sessionStorage.setItem("tok", JSON.stringify({t:token, exp:Date.now()+(resp.expires_in-60)*1000})); start(); } });
   $("signin").onclick = () => { $("setuperr").style.display = "none"; tokenClient.requestAccessToken({prompt:""}); };
   const saved = JSON.parse(sessionStorage.getItem("tok")||"null");
