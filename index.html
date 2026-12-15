@@ -69,7 +69,7 @@
 </style>
 </head>
 <body>
-<div id="login"><h2>Cuentas</h2><p style="color:var(--muted)">Inicia sesión con Google para ver las transacciones.</p><button id="signin">Sign in with Google</button>
+<div id="login"><h2>Cuentas</h2><p style="color:var(--muted)">Inicia sesión con Google para ver las transacciones.</p><button id="signin">Sign in with Google</button><p id="setuperr" style="display:none;color:#dc2626"></p>
 <p class="legal" style="text-align:center;font-size:13px;color:var(--muted)"><a href="privacy.html" style="color:var(--muted)">Privacy Policy</a> · <a href="terms.html" style="color:var(--muted)">Terms of Service</a></p>
 </div>
 <div id="app" class="hide">
@@ -82,6 +82,7 @@
     <div class="bar"><select id="period"></select><select id="source" title="Fuente"></select><button id="reload" title="Recargar">↻</button></div>
     <div class="chips" id="chips"></div>
   </header>
+  <p id="setup" style="display:none;text-align:center;color:var(--muted)"><span id="setupmsg"></span></p>
   <main id="list"></main>
 </div>
 <p style="text-align:center;font-size:13px;color:var(--muted);margin:16px 0"><a href="privacy.html" style="color:var(--muted)">Privacy Policy</a> · <a href="terms.html" style="color:var(--muted)">Terms of Service</a></p>
@@ -90,7 +91,10 @@
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 const {CLIENT_ID, SHEET_ID, TAB} = window.CFG;
-const API = `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}`;
+let API = "";   // set after setup: https://sheets.googleapis.com/v4/spreadsheets/<id>
+const FOLDER = "Cuentas inbox", SHEET_NAME = "Cuentas Data", CONFIG_NAME = "cuentas-config.json";
+const HDR = ["Fecha","Fuente","Titular","Descripcion Amex","Razon","Cantidad","Dueno","Key","Periodo","Cantidad original","Split Sergio","Split Abi","Split Joint"];
+const DRIVE = "https://www.googleapis.com/drive/v3", UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 const OWN = ["Sergio","Abi","Joint"], CLS = {Sergio:"s", Abi:"a", Joint:"j"};
 let token = null, tokenClient = null, rows = [], filter = "Todos", srcFilter = "Todas";
 const $ = id => document.getElementById(id);
@@ -106,6 +110,51 @@ function parseRazon(v){ // =HYPERLINK("url","text") -> {text,url}
   const m = /^=HYPERLINK\("((?:[^"]|"")*)","((?:[^"]|"")*)"\)$/.exec(v||"");
   return m ? {url:m[1].replace(/""/g,'"'), text:m[2].replace(/""/g,'"')} : {text:v||"", url:null};
 }
+
+// ---- first-run setup: find-or-create folder + spreadsheet by the shared contract (same as the desktop agent) ----
+async function gapi(url, opt={}) {
+  const r = await fetch(url, {...opt, headers:{Authorization:"Bearer "+token, ...(opt.headers||{})}});
+  if (r.status === 401) { token = null; sessionStorage.removeItem("tok"); showLogin(); throw new Error("Sesión expirada"); }
+  if (!r.ok) {
+    const m = (await r.json().catch(()=>({}))).error?.message || String(r.status);
+    if (/has not been used|is disabled|accessNotConfigured/i.test(m)) throw new Error("Setup failed: the Google Drive API is not enabled for this app. Enable it in Google Cloud and try again.");
+    if (r.status === 403) throw new Error("Setup failed: Google Drive access was denied. Sign in again and allow access to Google Drive.");
+    throw new Error("Setup failed: " + m);
+  }
+  return r;
+}
+const qs = s => s.replace(/\\/g,"\\\\").replace(/'/g,"\\'");
+async function driveFind(q) { const r = await gapi(`${DRIVE}/files?` + new URLSearchParams({q, fields:"files(id)", orderBy:"createdTime", pageSize:"1", spaces:"drive"})); return (await r.json()).files[0]?.id || null; }
+async function alive(id) { try { return !(await (await gapi(`${DRIVE}/files/${id}?fields=id,trashed`)).json()).trashed; } catch(e) { if (/not enabled|denied|Sesión/.test(e.message)) throw e; return false; } }
+async function buildSheet() {
+  const r = await gapi("https://sheets.googleapis.com/v4/spreadsheets", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({properties:{title:SHEET_NAME}, sheets:[{properties:{title:TAB}}]})});
+  const sp = await r.json(), sid = sp.spreadsheetId, tid = sp.sheets[0].properties.sheetId, base = `https://sheets.googleapis.com/v4/spreadsheets/${sid}`;
+  await gapi(`${base}/values/${TAB}!A1?valueInputOption=RAW`, {method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({values:[HDR]})});
+  await gapi(`${base}:batchUpdate`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({requests:[
+    {setDataValidation:{range:{sheetId:tid, startRowIndex:1, endRowIndex:5000, startColumnIndex:6, endColumnIndex:7}, rule:{condition:{type:"ONE_OF_LIST", values:OWN.map(o=>({userEnteredValue:o}))}, showCustomUi:true, strict:true}}},
+    {updateSheetProperties:{properties:{sheetId:tid, gridProperties:{frozenRowCount:1}}, fields:"gridProperties.frozenRowCount"}},
+    {repeatCell:{range:{sheetId:tid, startRowIndex:0, endRowIndex:1}, cell:{userEnteredFormat:{textFormat:{bold:true}}}, fields:"userEnteredFormat.textFormat.bold"}}]})});
+  return sid;
+}
+async function ensureSetup() {
+  if (window.CFG.SHEET_ID) return window.CFG.SHEET_ID;               // optional override (owner migration)
+  let folder = await driveFind(`name='${qs(FOLDER)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+  if (!folder) folder = (await (await gapi(`${DRIVE}/files?fields=id`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({name:FOLDER, mimeType:"application/vnd.google-apps.folder"})})).json()).id;
+  const cfgId = await driveFind(`name='${CONFIG_NAME}' and '${folder}' in parents and trashed=false`);
+  let sid = null;
+  if (cfgId) { try { sid = (await (await gapi(`${DRIVE}/files/${cfgId}?alt=media`)).json()).spreadsheetId || null; } catch(e) { if (/not enabled|denied|Sesión/.test(e.message)) throw e; } }
+  if (sid && !(await alive(sid))) sid = null;
+  if (!sid) sid = await driveFind(`name='${qs(SHEET_NAME)}' and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false`);
+  if (!sid) { $("setupmsg").textContent = "Creating your spreadsheet…"; sid = await buildSheet(); }
+  const body = JSON.stringify({spreadsheetId:sid});
+  if (cfgId) await gapi(`${UPLOAD}/files/${cfgId}?uploadType=media`, {method:"PATCH", headers:{"Content-Type":"application/json"}, body});
+  else {
+    const bd = "cuentasbd", meta = JSON.stringify({name:CONFIG_NAME, parents:[folder], mimeType:"application/json"});
+    await gapi(`${UPLOAD}/files?uploadType=multipart&fields=id`, {method:"POST", headers:{"Content-Type":"multipart/related; boundary="+bd}, body:`--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${bd}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${bd}--`});
+  }
+  return sid;
+}
+let setupBusy = false;
 
 async function g(path, opt={}) {
   const r = await fetch(API + path, {...opt, headers:{Authorization:"Bearer "+token, "Content-Type":"application/json", ...(opt.headers||{})}});
@@ -269,11 +318,18 @@ $("source").addEventListener("change", () => { srcFilter = $("source").value; re
 $("reload").addEventListener("click", () => load().catch(e=>err(e.message)));
 
 function showLogin(){ $("login").classList.remove("hide"); $("app").classList.add("hide"); }
-async function start(){ $("login").classList.add("hide"); $("app").classList.remove("hide"); try { await load(); } catch(e){ err(e.message); } }
+async function start(){
+  if (setupBusy) return; setupBusy = true;
+  $("login").classList.add("hide"); $("app").classList.remove("hide");
+  $("setupmsg").textContent = "Setting up your account…"; $("setup").style.display = "block"; $("list").innerHTML = "";
+  try { API = `https://sheets.googleapis.com/v4/spreadsheets/${await ensureSetup()}`; $("setup").style.display = "none"; await load(); }
+  catch(e){ $("setup").style.display = "none"; if (/^Setup failed/.test(e.message)) { showLogin(); $("setuperr").textContent = e.message; $("setuperr").style.display = "block"; } else err(e.message); }
+  finally { setupBusy = false; }
+}
 function initAuth(){
-  tokenClient = google.accounts.oauth2.initTokenClient({ client_id:CLIENT_ID, scope:"https://www.googleapis.com/auth/spreadsheets",
+  tokenClient = google.accounts.oauth2.initTokenClient({ client_id:CLIENT_ID, scope:"https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive",
     callback: resp => { if (resp.error) return err(resp.error); token = resp.access_token; sessionStorage.setItem("tok", JSON.stringify({t:token, exp:Date.now()+(resp.expires_in-60)*1000})); start(); } });
-  $("signin").onclick = () => tokenClient.requestAccessToken({prompt:""});
+  $("signin").onclick = () => { $("setuperr").style.display = "none"; tokenClient.requestAccessToken({prompt:""}); };
   const saved = JSON.parse(sessionStorage.getItem("tok")||"null");
   if (saved && saved.exp > Date.now()) { token = saved.t; start(); }
 }
