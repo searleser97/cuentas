@@ -66,6 +66,17 @@
   #login button { background:#fff; color:#111; font-weight:600; padding:13px 20px; }
   #msg { position:fixed; left:12px; right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); background:#7f1d1d; padding:10px 12px; border-radius:10px; display:none; z-index:9; }
   .hide { display:none !important; }
+  .addbtn { background:var(--txt); color:var(--bg); font-weight:700; padding:9px 12px; white-space:nowrap; }
+  #addov { position:fixed; inset:0; z-index:8; background:rgba(0,0,0,.6); display:flex; align-items:flex-end; justify-content:center; }
+  #addform { background:var(--card); width:100%; max-width:520px; border-radius:16px 16px 0 0; padding:14px 14px calc(14px + env(safe-area-inset-bottom)); max-height:92vh; overflow-y:auto; }
+  #addform h3 { margin:0 0 8px; }
+  #addform label { display:block; font-size:13px; color:var(--muted); margin-top:9px; }
+  #addform input, #addform select { width:100%; min-height:46px; font:inherit; font-size:16px; color:var(--txt); background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:9px 10px; margin-top:3px; }
+  #addform .acts { display:flex; gap:8px; margin-top:14px; } #addform .acts button { flex:1; min-height:48px; font-weight:700; }
+  #addform .acts button.go { background:var(--txt); color:var(--bg); }
+  #addform .acts button:disabled { opacity:.4; }
+  #addok { color:#4ade80; margin:8px 0 0; } #adderr { color:#f87171; margin:8px 0 0; }
+  .del { color:#f87171; font-size:13px; padding:6px 10px; margin-top:8px; background:transparent; }
 </style>
 </head>
 <body>
@@ -79,13 +90,25 @@
       <div class="tot a big"><small>Abi</small><b id="tA">$0.00</b></div>
       <div class="tot j"><small>Joint</small><b id="tJ">$0.00</b></div>
     </div>
-    <div class="bar"><select id="period"></select><select id="source" title="Fuente"></select><button id="reload" title="Recargar">↻</button></div>
+    <div class="bar"><select id="period"></select><select id="source" title="Fuente"></select><button id="reload" title="Recargar">↻</button><button id="addopen" class="addbtn">+ Add entry</button></div>
     <div class="chips" id="chips"></div>
   </header>
   <p id="setup" style="display:none;text-align:center;color:var(--muted)"><span id="setupmsg"></span></p>
   <main id="list"></main>
 </div>
 <p style="text-align:center;font-size:13px;color:var(--muted);margin:16px 0"><a href="privacy.html" style="color:var(--muted)">Privacy Policy</a> · <a href="terms.html" style="color:var(--muted)">Terms of Service</a></p>
+<div id="addov" class="hide"><form id="addform" novalidate>
+  <h3>Add entry</h3>
+  <label>Date<input type="date" id="fDate" required></label>
+  <label>Description<input type="text" id="fDesc" autocomplete="off" required></label>
+  <label>Amount (charge +, credit/refund −)<input type="number" id="fAmt" step="0.01" inputmode="decimal" required></label>
+  <label>Reason / Razón (optional)<input type="text" id="fRazon" autocomplete="off"></label>
+  <label>Dueño<select id="fOwn"></select></label>
+  <label>Periodo<select id="fPer"></select></label>
+  <input type="text" id="fPerNew" class="hide" placeholder="YYYY-MM" inputmode="numeric" maxlength="7" aria-label="New period YYYY-MM">
+  <p id="adderr" class="hide"></p><p id="addok" class="hide"></p>
+  <div class="acts"><button type="button" id="addcancel">Close</button><button type="submit" class="go" id="addsave">Save</button></div>
+</form></div>
 <div id="msg"></div>
 <script src="config.js"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -223,6 +246,7 @@ function rowHtml(r) {
       ${r.razon.text !== r.desc ? `<div class="desc">${esc(r.desc)}</div>` : ""}${sh}
       <div class="seg">${OWN.map(btn).join("")}<button class="splitbtn ${d||isSplit?"on":""}" data-split title="Dividir" aria-label="Dividir">${ICON_SPLIT}</button></div>
       ${panel}
+      ${r.fuente==="Manual" ? `<button class="del" data-del>Delete manual entry</button>` : ""}
     </div>`;
 }
 
@@ -298,6 +322,7 @@ function saveAmount(rowEl) {
 
 $("list").addEventListener("click", e => {
   const rowEl = e.target.closest(".row"); if (!rowEl) return; const n = +rowEl.dataset.row;
+  if (e.target.closest("[data-del]")) return deleteManual(n);
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.o) setOwner(n, b.dataset.o);
   else if (b.hasAttribute("data-split")) toggleSplit(n);
@@ -316,6 +341,57 @@ $("chips").addEventListener("click", e => { const b = e.target.closest(".chip");
 $("period").addEventListener("change", render);
 $("source").addEventListener("change", () => { srcFilter = $("source").value; render(); });
 $("reload").addEventListener("click", () => load().catch(e=>err(e.message)));
+
+// ---- manual entries ----
+const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+const safeText = s => /^[=+\-@]/.test(s) ? "'" + s : s;       // USER_ENTERED would treat these as formulas
+const rid = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2,"0")).join("");
+function addMsg(kind, m){ $("adderr").classList.add("hide"); $("addok").classList.add("hide"); if (m) { const e = $(kind); e.textContent = m; e.classList.remove("hide"); } }
+function openAdd(){
+  const per = [...new Set(rows.map(r=>r.period).filter(p => /^\d{4}-\d{2}$/.test(p)))].sort().reverse();
+  $("fPer").innerHTML = per.map(p=>`<option>${esc(p)}</option>`).join("") + `<option value="__new">Otro (YYYY-MM)…</option>`;
+  $("fPer").value = per[0] || "__new"; $("fPerNew").value = ""; $("fPerNew").classList.toggle("hide", $("fPer").value !== "__new");
+  $("fOwn").innerHTML = OWN.map(o=>`<option>${o}</option>`).join("");
+  $("fDate").value = todayIso(); $("fDesc").value = ""; $("fAmt").value = ""; $("fRazon").value = "";
+  addMsg(); $("addov").classList.remove("hide"); $("fDesc").focus();
+}
+async function saveManual(ev){
+  ev.preventDefault(); addMsg();
+  const date = $("fDate").value, desc = $("fDesc").value.trim(), amt = parseFloat($("fAmt").value), razon = $("fRazon").value.trim(), own = $("fOwn").value;
+  const per = $("fPer").value === "__new" ? $("fPerNew").value.trim() : $("fPer").value;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(date))) return addMsg("adderr", "Enter a valid date.");
+  if (!desc) return addMsg("adderr", "Description is required.");
+  if (!isFinite(amt)) return addMsg("adderr", "Amount must be a number.");
+  if (!OWN.includes(own)) return addMsg("adderr", "Choose an owner.");
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(per)) return addMsg("adderr", "Periodo must look like YYYY-MM.");
+  const a = r2(amt), key = `MANUAL|${date}|${a.toFixed(2)}|${desc}|${rid()}`;
+  $("addsave").disabled = true;
+  try {
+    await g(`/values/${TAB}!A1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {method:"POST", body:JSON.stringify({values:[[date, "Manual", own, safeText(desc), safeText(razon), a, own, key, "'" + per]]})});
+    await load();
+    $("period").value = per; if ($("period").value !== per) $("period").value = $("period").options[0]?.value; render();
+    $("fDesc").value = ""; $("fAmt").value = ""; $("fRazon").value = "";
+    addMsg("addok", "Saved ✓ " + money(a) + " · " + desc);
+  } catch(e) { addMsg("adderr", "Could not save: " + e.message); }
+  finally { $("addsave").disabled = false; }
+}
+async function deleteManual(rowNum){
+  const r = rows.find(x=>x.row===rowNum); if (!r || r.fuente !== "Manual" || !r.key.startsWith("MANUAL|")) return;
+  if (!confirm("Delete this manual entry?\n" + r.desc + " · " + money(r.amt))) return;
+  try {
+    const chk = await g(`/values/${TAB}!B${r.row}:H${r.row}`), v = chk.values?.[0] || [];
+    if (v[0] !== "Manual" || v[6] !== r.key) { err("La hoja cambió, recargando…"); return load(); }
+    const meta = await g(`?fields=sheets.properties(sheetId,title)`), sh = meta.sheets.find(x => x.properties.title === TAB);
+    if (!sh) throw new Error("Sheet tab not found");
+    await g(`:batchUpdate`, {method:"POST", body:JSON.stringify({requests:[{deleteDimension:{range:{sheetId:sh.properties.sheetId, dimension:"ROWS", startIndex:r.row-1, endIndex:r.row}}}]})});
+    await load();
+  } catch(e) { err("Could not delete: " + e.message); }
+}
+$("addopen").addEventListener("click", openAdd);
+$("addcancel").addEventListener("click", () => $("addov").classList.add("hide"));
+$("addov").addEventListener("click", e => { if (e.target === $("addov")) $("addov").classList.add("hide"); });
+$("fPer").addEventListener("change", () => { const n = $("fPer").value === "__new"; $("fPerNew").classList.toggle("hide", !n); if (n) $("fPerNew").focus(); });
+$("addform").addEventListener("submit", saveManual);
 
 function showLogin(){ $("login").classList.remove("hide"); $("app").classList.add("hide"); }
 async function start(){
