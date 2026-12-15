@@ -423,8 +423,10 @@ async function checkAccess() {
   } catch(e) { return "retry"; }
 }
 // TEMPORARY UI guard (replaced by the Household settings card, cuentas#9): only SHA-256 hashes of lowercase emails are stored.
-const ALLOWED_HASHES = ['0cb4221a0b172fceb657382471e4e62075b31ab19b16a7d7c3b23af8d33d709e', 'c223170b24b422c23c538e43e8d37cc7773a0401e6323de2aacff605ca67c53e'];
+// Optional UI guard: only SHA-256 hashes of lowercase emails (config.js ALLOWED_HASHES). Empty or missing = no account check.
+const ALLOWED_HASHES = Array.isArray(window.CFG.ALLOWED_HASHES) ? window.CFG.ALLOWED_HASHES : [];
 async function emailAllowed() {   // "ok" | "noaccess" | "retry" | "login"
+  if (!ALLOWED_HASHES.length) return "ok";
   try {
     const r = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {headers:{Authorization:"Bearer "+token}});
     if (r.status === 401 || r.status === 403) { token = null; sessionStorage.removeItem("tok"); showLogin(); return "login"; }

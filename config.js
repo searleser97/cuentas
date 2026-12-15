@@ -1,2 +1,2 @@
 // Public values only (OAuth Web client ID + sheet id are not secrets; access is enforced by Google sign-in + sheet sharing).
-window.CFG = { CLIENT_ID: "713686709716-l82pgvvbosadp2j7d3m1auho6hpj5uno.apps.googleusercontent.com", SHEET_ID: "1DRALebl82PyCsoKzu_YgzD4IPPiCq1FHYyHgHvwmL1A", TAB: "Transacciones" };
+window.CFG = { CLIENT_ID: "713686709716-l82pgvvbosadp2j7d3m1auho6hpj5uno.apps.googleusercontent.com", SHEET_ID: "1DRALebl82PyCsoKzu_YgzD4IPPiCq1FHYyHgHvwmL1A", TAB: "Transacciones", ALLOWED_HASHES: ['0cb4221a0b172fceb657382471e4e62075b31ab19b16a7d7c3b23af8d33d709e', 'c223170b24b422c23c538e43e8d37cc7773a0401e6323de2aacff605ca67c53e'] };
