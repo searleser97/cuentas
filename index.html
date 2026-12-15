@@ -86,6 +86,7 @@
 <div id="login"><h2>Cuentas</h2><p style="color:var(--muted)">Inicia sesión con Google para ver las transacciones.</p><button id="signin">Sign in with Google</button><p id="setuperr" style="display:none;color:#dc2626"></p>
 <p class="legal" style="text-align:center;font-size:13px;color:var(--muted)"><a href="privacy.html" style="color:var(--muted)">Privacy Policy</a> · <a href="terms.html" style="color:var(--muted)">Terms of Service</a></p>
 </div>
+<div id="blocked" class="hide" style="text-align:center;padding:24px"><h2>Cuentas</h2><p id="blockedmsg" style="color:var(--muted)"></p><button id="blockedbtn"></button></div>
 <div id="app" class="hide">
   <header>
     <div class="totals">
@@ -397,10 +398,38 @@ $("addov").addEventListener("click", e => { if (e.target === $("addov")) $("addo
 $("fPer").addEventListener("change", () => { const n = $("fPer").value === "__new"; $("fPerNew").classList.toggle("hide", !n); if (n) $("fPerNew").focus(); });
 $("addform").addEventListener("submit", saveManual);
 
-function showLogin(){ $("login").classList.remove("hide"); $("app").classList.add("hide"); }
+function showLogin(){ $("login").classList.remove("hide"); $("app").classList.add("hide"); $("blocked").classList.add("hide"); }
+function showBlocked(kind){   // kind: "noaccess" | "retry"; hides all data UI
+  $("login").classList.add("hide"); $("app").classList.add("hide"); $("blocked").classList.remove("hide");
+  const na = kind === "noaccess";
+  $("blockedmsg").textContent = na ? "This account does not have access. Sign in with another account." : "Could not verify access (network or Google error). Check your connection and try again.";
+  $("blockedbtn").textContent = na ? "Sign out / Use another account" : "Retry";
+  $("blockedbtn").onclick = na ? signOut : () => start();
+}
+function signOut(){
+  const t = token; token = null; rows = []; API = ""; sessionStorage.removeItem("tok");
+  $("list").innerHTML = "";
+  if (t && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(t, () => {});
+  showLogin();
+}
+// With a configured SHEET_ID, access is decided by Google sharing of that Sheet: "ok" | "noaccess" | "retry"
+async function checkAccess() {
+  try {
+    const r = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}?fields=spreadsheetId`, {headers:{Authorization:"Bearer "+token}});
+    if (r.ok) return "ok";
+    if (r.status === 401) { token = null; sessionStorage.removeItem("tok"); showLogin(); return "login"; }
+    if (r.status === 403 || r.status === 404) return "noaccess";
+    return "retry";
+  } catch(e) { return "retry"; }
+}
 async function start(){
   if (setupBusy) return; setupBusy = true;
-  $("login").classList.add("hide"); $("app").classList.remove("hide");
+  if (SHEET_ID) {
+    $("login").classList.add("hide"); $("blocked").classList.add("hide"); $("app").classList.add("hide");
+    const a = await checkAccess();
+    if (a !== "ok") { setupBusy = false; if (a !== "login") showBlocked(a); return; }
+  }
+  $("login").classList.add("hide"); $("blocked").classList.add("hide"); $("app").classList.remove("hide");
   $("setupmsg").textContent = "Setting up your account…"; $("setup").style.display = "block"; $("list").innerHTML = "";
   try { API = `https://sheets.googleapis.com/v4/spreadsheets/${await ensureSetup()}`; $("setup").style.display = "none"; await load(); }
   catch(e){ $("setup").style.display = "none"; if (/^Setup failed/.test(e.message)) { showLogin(); $("setuperr").textContent = e.message; $("setuperr").style.display = "block"; } else err(e.message); }
