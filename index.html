@@ -91,6 +91,10 @@
   #upstatus { color:var(--muted); margin:8px 0; } #uprefresh { width:100%; padding:10px; }
   #setov { position:fixed; inset:0; z-index:8; background:rgba(0,0,0,.6); display:flex; align-items:flex-end; justify-content:center; }
   #setbox { background:var(--card); width:100%; max-width:520px; border-radius:16px 16px 0 0; padding:14px 14px calc(14px + env(safe-area-inset-bottom)); max-height:92vh; overflow-y:auto; }
+  .bar .iconbtn svg { width:20px; height:20px; }
+  #lockbtn.open { color:#fbbf24; border-color:#fbbf24; }
+  body.locked #list [data-o], body.locked #list [data-split], body.locked #list [data-pen], body.locked #list [data-descpen], body.locked #list [data-del],
+  body.locked #addopen, body.locked #upopen, body.locked #unmapped select, body.locked #unmapped button, body.locked #hhform, body.locked #hhlist button, body.locked #srcdefs select { opacity:.4; }
   .bar .iconbtn { display:flex; align-items:center; justify-content:center; flex:none; }
   #setbox h3 { margin:0 0 8px; } #setbox h4 { margin:12px 0 4px; }
   #setbox section { border-top:1px solid var(--line); margin-top:14px; padding-top:4px; }
@@ -108,7 +112,7 @@
   .del { color:#f87171; font-size:13px; padding:6px 10px; margin-top:8px; background:transparent; }
 </style>
 </head>
-<body>
+<body class="locked">
 <div id="login"><h2>Cuentas</h2><p style="color:var(--muted)">Inicia sesión con Google para ver las transacciones.</p><button id="signin">Sign in with Google</button><p id="setuperr" style="display:none;color:#dc2626"></p>
 <p class="legal" style="text-align:center;font-size:13px;color:var(--muted)"><a href="privacy.html" style="color:var(--muted)">Privacy Policy</a> · <a href="terms.html" style="color:var(--muted)">Terms of Service</a></p>
 </div>
@@ -116,7 +120,7 @@
 <div id="app" class="hide">
   <header>
     <div class="totals" id="totals"></div>
-    <div class="bar"><select id="period"></select><select id="source" title="Fuente"></select><button id="reload" title="Reload from Sheet" aria-label="Reload from Sheet">↻</button><button id="setopen" class="iconbtn" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
+    <div class="bar"><select id="period"></select><select id="source" title="Fuente"></select><button id="lockbtn" class="iconbtn" aria-pressed="true" title="Unlock editing" aria-label="Unlock editing"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></button><button id="setopen" class="iconbtn" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
     <div class="chips" id="chips"></div>
   </header>
   <p id="setup" style="display:none;text-align:center;color:var(--muted)"><span id="setupmsg"></span></p>
@@ -278,6 +282,7 @@ async function ensureSetup() {
 let setupBusy = false;
 
 async function g(path, opt={}) {
+  if (opt.method && opt.method !== "GET") { if (locked) throw new Error("Locked, tap the padlock to edit"); touchLock(); }
   const r = await fetch(API + path, {...opt, headers:{Authorization:"Bearer "+token, "Content-Type":"application/json", ...(opt.headers||{})}});
   if (r.status === 401) { token = null; sessionStorage.removeItem("tok"); showLogin(); throw new Error("Sesión expirada"); }
   if (!r.ok) throw new Error((await r.json().catch(()=>({}))).error?.message || r.status);
@@ -298,6 +303,7 @@ async function load() {
   $("period").value = periods.includes(cur) ? cur : periods[0];
   const srcs = ["Todas", ...new Set(rows.map(r=>r.fuente).filter(Boolean))], sc = $("source").value || srcFilter;
   $("source").innerHTML = srcs.map(p=>`<option>${esc(p)}</option>`).join(""); $("source").value = srcs.includes(sc) ? sc : "Todas"; srcFilter = $("source").value;
+  lastLoad = Date.now();
   render();
 }
 
@@ -306,6 +312,7 @@ const shares = r => Object.fromEntries(OWN.map(o => [o, r.owner==="Split" ? (r.s
 const inOwner = (r,o) => r.owner==="Split" ? Math.abs(r.split[o])>0.004 : r.owner===o;
 const drafts = new Map();          // row -> {v:[S,A,J], t:[touched box indexes in order]}
 let editRow = null, editDesc = null;
+const LOCK_CLOSED = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>', LOCK_OPEN = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.5-2"/></svg>';
 const ICON_SPLIT = '<svg viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></svg>';
 const ICON_PEN = '<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
 
@@ -460,7 +467,31 @@ $("list").addEventListener("keydown", e => {
 $("chips").addEventListener("click", e => { const b = e.target.closest(".chip"); if (b) { filter = b.dataset.f; render(); } });
 $("period").addEventListener("change", render);
 $("source").addEventListener("change", () => { srcFilter = $("source").value; render(); });
-$("reload").addEventListener("click", () => load().catch(e=>err(e.message)));
+
+// ---- lock editing: locked on every page load; auto-relocks after LOCK_MS without a write ----
+const LOCK_MS = 120000, RELOAD_MS = 60000;
+const WRITE_SEL = '#list [data-o], #list [data-split], #list [data-pen], #list [data-descpen], #list [data-del], #list [data-splitsave], #list [data-amtsave], #list [data-descsave], #list [data-descrestore], #addopen, #upopen, #upfile, #addsave, #unmapped button, #unmapped select, #hhform button, #hhlist button, #srcdefs select';
+let locked = true, lockTimer = null, lastLoad = 0;
+function setLocked(v) {
+  locked = v; clearTimeout(lockTimer); lockTimer = null;
+  document.body.classList.toggle("locked", v);
+  const b = $("lockbtn"); b.classList.toggle("open", !v); b.setAttribute("aria-pressed", String(v));
+  b.setAttribute("aria-label", v ? "Unlock editing" : "Lock editing"); b.title = b.getAttribute("aria-label");
+  b.innerHTML = v ? LOCK_CLOSED : LOCK_OPEN;
+  if (v) { editRow = null; editDesc = null; drafts.clear(); $("addov").classList.add("hide"); if (rows.length) render(); }
+  else lockTimer = setTimeout(() => setLocked(true), LOCK_MS);
+}
+const touchLock = () => { if (!locked) { clearTimeout(lockTimer); lockTimer = setTimeout(() => setLocked(true), LOCK_MS); } };
+const lockHint = () => err("Locked, tap the padlock to edit");
+const lockGuard = e => { if (locked && e.target.closest && e.target.closest(WRITE_SEL)) { e.preventDefault(); e.stopImmediatePropagation(); if (e.type === "click") lockHint(); } };
+["click", "change", "submit", "keydown"].forEach(t => document.addEventListener(t, e => { if (t !== "keydown" || e.key === "Enter") lockGuard(e); }, true));
+$("lockbtn").addEventListener("click", () => setLocked(!locked));
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !API || !token || Date.now() - lastLoad < RELOAD_MS) return;
+  if (editRow !== null || editDesc !== null || drafts.size) return;
+  load().catch(e => err(e.message)); refreshStatus();
+});
+// ---- end lock ----
 
 // ---- manual entries ----
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
