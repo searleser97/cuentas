@@ -85,6 +85,13 @@
   #upbox { margin-top:10px; font-size:14px; } #uplist { list-style:none; margin:0; padding:0; }
   #uplist li { padding:5px 0; word-break:break-word; } #uplist .ok { color:#4ade80; } #uplist .bad { color:#f87171; }
   #upstatus { color:var(--muted); margin:8px 0; } #uprefresh { width:100%; padding:10px; }
+  #setov { position:fixed; inset:0; z-index:8; background:rgba(0,0,0,.6); display:flex; align-items:flex-end; justify-content:center; }
+  #setbox { background:var(--card); width:100%; max-width:520px; border-radius:16px 16px 0 0; padding:14px 14px calc(14px + env(safe-area-inset-bottom)); max-height:92vh; overflow-y:auto; }
+  #setbox h3 { margin:0 0 8px; } #setbox h4 { margin:12px 0 4px; }
+  #setbox label { display:block; font-size:13px; color:var(--muted); margin-top:9px; }
+  #setbox select { width:100%; min-height:46px; margin-top:3px; background:var(--bg); }
+  #setbox .note { color:var(--muted); font-size:13px; margin:8px 0; } #seterr { color:#f87171; } #setok { color:#4ade80; }
+  #setbox .acts button { width:100%; min-height:48px; font-weight:700; margin-top:10px; }
   .del { color:#f87171; font-size:13px; padding:6px 10px; margin-top:8px; background:transparent; }
 </style>
 </head>
@@ -112,7 +119,8 @@
       <p id="upstatus"></p>
       <button id="uprefresh" type="button">Refresh status</button>
     </div>
-    <button id="addopen" class="addbtn">+ Add manual entry</button></div>
+    <button id="addopen" class="addbtn">+ Add manual entry</button>
+    <button id="setopen" class="addbtn upbtn">Household settings</button></div>
   <main id="list"></main>
 </div>
 <p style="text-align:center;font-size:13px;color:var(--muted);margin:16px 0"><a href="privacy.html" style="color:var(--muted)">Privacy Policy</a> · <a href="terms.html" style="color:var(--muted)">Terms of Service</a></p>
@@ -128,6 +136,14 @@
   <p id="adderr" class="hide"></p><p id="addok" class="hide"></p>
   <div class="acts"><button type="button" id="addcancel">Close</button><button type="submit" class="go" id="addsave">Save</button></div>
 </form></div>
+<div id="setov" class="hide"><div id="setbox">
+  <h3>Household settings</h3>
+  <h4>Default owner by statement source</h4>
+  <div id="srcdefs"></div>
+  <p class="note">Changing this only affects future imports.</p>
+  <p id="seterr" class="hide"></p><p id="setok" class="hide"></p>
+  <div class="acts"><button type="button" id="setclose">Close</button></div>
+</div></div>
 <div id="msg"></div>
 <script src="config.js"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
@@ -510,6 +526,51 @@ $("upopen").addEventListener("click", () => $("upfile").click());
 $("upfile").addEventListener("change", () => { const fs = [...$("upfile").files]; $("upfile").value = ""; if (fs.length) uploadFiles(fs); });
 $("uprefresh").addEventListener("click", refreshStatus);
 // ---- end upload ----
+
+// ---- household settings: default owner per statement source (key sourceDefaults in cuentas-config.json) ----
+const SOURCES = ["Costco (Citi)"];   // AMEX uses the card-name mapping, so it is not listed
+function cfgMembers(cfg) {   // member names from the shared config; falls back to the built-in owners
+  const m = Array.isArray(cfg?.members) ? cfg.members.map(x => typeof x === "string" ? x : x?.name).filter(x => typeof x === "string" && x.trim() && x !== "Joint") : [];
+  return [...new Set(m.length ? m : OWN.filter(o => o !== "Joint"))];
+}
+const ownerOptions = cfg => [...cfgMembers(cfg), "Joint"];
+function srcDefault(cfg, src) { const v = cfg?.sourceDefaults?.[src]; return ownerOptions(cfg).includes(v) ? v : "Joint"; }
+function withSourceDefault(cfg, src, owner) {   // returns a copy of cfg with only sourceDefaults[src] changed; other keys kept
+  if (!ownerOptions(cfg).includes(owner)) throw new Error("Unknown owner");
+  const sd = cfg.sourceDefaults && typeof cfg.sourceDefaults === "object" && !Array.isArray(cfg.sourceDefaults) ? cfg.sourceDefaults : {};
+  return {...cfg, sourceDefaults:{...sd, [src]:owner}};
+}
+async function findCfgId(folder) { return driveFind(`name='${qs(CONFIG_NAME)}' and '${folder}' in parents and trashed=false`); }
+async function readCfgFull(id) { const c = await (await gapi(`${DRIVE}/files/${id}?alt=media`)).json(); return c && typeof c === "object" && !Array.isArray(c) ? c : {}; }
+async function saveSourceDefault(src, owner) {   // re-reads the file right before writing so other keys are never dropped
+  const folder = upFolder = upFolder || await findInbox();
+  const id = folder && await findCfgId(folder);
+  if (!id) throw new Error("cuentas-config.json not found in the Cuentas inbox folder");
+  const next = withSourceDefault(await readCfgFull(id), src, owner);
+  await gapi(`${UPLOAD}/files/${id}?uploadType=media`, {method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify(next)});
+  return next;
+}
+function renderSourceDefaults(cfg) {
+  $("srcdefs").innerHTML = SOURCES.map((s,i) => `<label>${esc(s)}<select data-src="${i}">${ownerOptions(cfg).map(o => `<option${o === srcDefault(cfg, s) ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>`).join("");
+}
+async function openSettings() {
+  $("setov").classList.remove("hide"); $("seterr").classList.add("hide"); $("setok").classList.add("hide"); $("srcdefs").textContent = "Loading…";
+  try {
+    const folder = upFolder = upFolder || await findInbox(), id = folder && await findCfgId(folder);
+    if (!id) throw new Error("cuentas-config.json not found in the Cuentas inbox folder");
+    renderSourceDefaults(await readCfgFull(id));
+  } catch(e) { $("srcdefs").textContent = ""; $("seterr").textContent = "Could not load settings: " + e.message; $("seterr").classList.remove("hide"); }
+}
+$("setopen").addEventListener("click", openSettings);
+$("setclose").addEventListener("click", () => $("setov").classList.add("hide"));
+$("setov").addEventListener("click", e => { if (e.target === $("setov")) $("setov").classList.add("hide"); });
+$("srcdefs").addEventListener("change", async e => {
+  const sel = e.target.closest("select[data-src]"); if (!sel) return;
+  $("seterr").classList.add("hide"); $("setok").classList.add("hide");
+  try { renderSourceDefaults(await saveSourceDefault(SOURCES[+sel.dataset.src], sel.value)); $("setok").textContent = "Saved."; $("setok").classList.remove("hide"); }
+  catch(er) { $("seterr").textContent = "Could not save: " + er.message; $("seterr").classList.remove("hide"); }
+});
+// ---- end household settings ----
 
 function showLogin(){ $("login").classList.remove("hide"); $("app").classList.add("hide"); $("blocked").classList.add("hide"); }
 function showBlocked(kind){   // kind: "noaccess" | "retry"; hides all data UI
