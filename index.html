@@ -282,7 +282,7 @@ async function ensureSetup() {
 let setupBusy = false;
 
 async function g(path, opt={}) {
-  if (opt.method && opt.method !== "GET") { if (locked) throw new Error("Locked, tap the padlock to edit"); touchLock(); }
+  if (opt.method && opt.method !== "GET") { if (locked) throw new Error("Locked, tap the padlock to edit"); }
   const r = await fetch(API + path, {...opt, headers:{Authorization:"Bearer "+token, "Content-Type":"application/json", ...(opt.headers||{})}});
   if (r.status === 401) { token = null; sessionStorage.removeItem("tok"); showLogin(); throw new Error("Sesión expirada"); }
   if (!r.ok) throw new Error((await r.json().catch(()=>({}))).error?.message || r.status);
@@ -468,20 +468,18 @@ $("chips").addEventListener("click", e => { const b = e.target.closest(".chip");
 $("period").addEventListener("change", render);
 $("source").addEventListener("change", () => { srcFilter = $("source").value; render(); });
 
-// ---- lock editing: locked on every page load; auto-relocks after LOCK_MS without a write ----
-const LOCK_MS = 120000, RELOAD_MS = 60000;
+// ---- lock editing: locked on every page load until the padlock is tapped ----
+const RELOAD_MS = 60000;
 const WRITE_SEL = '#list [data-o], #list [data-split], #list [data-pen], #list [data-descpen], #list [data-del], #list [data-splitsave], #list [data-amtsave], #list [data-descsave], #list [data-descrestore], #addopen, #upopen, #upfile, #addsave, #unmapped button, #unmapped select, #hhform button, #hhlist button, #srcdefs select';
-let locked = true, lockTimer = null, lastLoad = 0;
+let locked = true, lastLoad = 0;
 function setLocked(v) {
-  locked = v; clearTimeout(lockTimer); lockTimer = null;
+  locked = v;
   document.body.classList.toggle("locked", v);
   const b = $("lockbtn"); b.classList.toggle("open", !v); b.setAttribute("aria-pressed", String(v));
   b.setAttribute("aria-label", v ? "Unlock editing" : "Lock editing"); b.title = b.getAttribute("aria-label");
   b.innerHTML = v ? LOCK_CLOSED : LOCK_OPEN;
   if (v) { editRow = null; editDesc = null; drafts.clear(); $("addov").classList.add("hide"); if (rows.length) render(); }
-  else lockTimer = setTimeout(() => setLocked(true), LOCK_MS);
 }
-const touchLock = () => { if (!locked) { clearTimeout(lockTimer); lockTimer = setTimeout(() => setLocked(true), LOCK_MS); } };
 const lockHint = () => err("Locked, tap the padlock to edit");
 const lockGuard = e => { if (locked && e.target.closest && e.target.closest(WRITE_SEL)) { e.preventDefault(); e.stopImmediatePropagation(); if (e.type === "click") lockHint(); } };
 ["click", "change", "submit", "keydown"].forEach(t => document.addEventListener(t, e => { if (t !== "keydown" || e.key === "Enter") lockGuard(e); }, true));
