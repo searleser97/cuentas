@@ -87,7 +87,11 @@
   #upstatus { color:var(--muted); margin:8px 0; } #uprefresh { width:100%; padding:10px; }
   #setov { position:fixed; inset:0; z-index:8; background:rgba(0,0,0,.6); display:flex; align-items:flex-end; justify-content:center; }
   #setbox { background:var(--card); width:100%; max-width:520px; border-radius:16px 16px 0 0; padding:14px 14px calc(14px + env(safe-area-inset-bottom)); max-height:92vh; overflow-y:auto; }
+  .bar .iconbtn { display:flex; align-items:center; justify-content:center; flex:none; }
   #setbox h3 { margin:0 0 8px; } #setbox h4 { margin:12px 0 4px; }
+  #setbox section { border-top:1px solid var(--line); margin-top:14px; padding-top:4px; }
+  #setbox section .help { color:var(--muted); font-size:13px; margin:2px 0 6px; }
+  #setbox ul.ppl { margin:6px 0; padding-left:20px; }
   #setbox label { display:block; font-size:13px; color:var(--muted); margin-top:9px; }
   #setbox select { width:100%; min-height:46px; margin-top:3px; background:var(--bg); }
   #setbox .note { color:var(--muted); font-size:13px; margin:8px 0; } #seterr { color:#f87171; } #setok { color:#4ade80; }
@@ -107,7 +111,7 @@
       <div class="tot a big"><small>Abi</small><b id="tA">$0.00</b></div>
       <div class="tot j"><small>Joint</small><b id="tJ">$0.00</b></div>
     </div>
-    <div class="bar"><select id="period"></select><select id="source" title="Fuente"></select><button id="reload" title="Reload from Sheet" aria-label="Reload from Sheet">↻</button></div>
+    <div class="bar"><select id="period"></select><select id="source" title="Fuente"></select><button id="reload" title="Reload from Sheet" aria-label="Reload from Sheet">↻</button><button id="setopen" class="iconbtn" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
     <div class="chips" id="chips"></div>
   </header>
   <p id="setup" style="display:none;text-align:center;color:var(--muted)"><span id="setupmsg"></span></p>
@@ -120,7 +124,7 @@
       <button id="uprefresh" type="button">Refresh status</button>
     </div>
     <button id="addopen" class="addbtn">+ Add manual entry</button>
-    <button id="setopen" class="addbtn upbtn">Household settings</button></div>
+  </div>
   <main id="list"></main>
 </div>
 <p style="text-align:center;font-size:13px;color:var(--muted);margin:16px 0"><a href="privacy.html" style="color:var(--muted)">Privacy Policy</a> · <a href="terms.html" style="color:var(--muted)">Terms of Service</a></p>
@@ -137,12 +141,19 @@
   <div class="acts"><button type="button" id="addcancel">Close</button><button type="submit" class="go" id="addsave">Save</button></div>
 </form></div>
 <div id="setov" class="hide"><div id="setbox">
-  <h3>Household settings</h3>
-  <h4>Default owner by statement source</h4>
-  <div id="srcdefs"></div>
-  <p class="note">Changing this only affects future imports.</p>
+  <h3>Settings</h3>
+  <section id="pplsec" class="hide">
+    <h4>People</h4>
+    <p class="help">Members of this household. Anyone added to the household is given access to the Google Sheet and the Cuentas inbox folder.</p>
+    <ul id="ppl" class="ppl"></ul>
+  </section>
+  <section>
+    <h4>Default owner by statement source</h4>
+    <p class="help">Where imported rows go when no person matches the card on the statement. Applies to future imports only.</p>
+    <div id="srcdefs"></div>
+  </section>
   <p id="seterr" class="hide"></p><p id="setok" class="hide"></p>
-  <div class="acts"><button type="button" id="setclose">Close</button></div>
+  <div class="acts"><button type="button" id="setclose">Done</button></div>
 </div></div>
 <div id="msg"></div>
 <script src="config.js"></script>
@@ -527,7 +538,7 @@ $("upfile").addEventListener("change", () => { const fs = [...$("upfile").files]
 $("uprefresh").addEventListener("click", refreshStatus);
 // ---- end upload ----
 
-// ---- household settings: default owner per statement source (key sourceDefaults in cuentas-config.json) ----
+// ---- settings: default owner per statement source (key sourceDefaults in cuentas-config.json) ----
 const SOURCES = ["Costco (Citi)"];   // AMEX uses the card-name mapping, so it is not listed
 function cfgMembers(cfg) {   // member names from the shared config; falls back to the built-in owners
   const m = Array.isArray(cfg?.members) ? cfg.members.map(x => typeof x === "string" ? x : x?.name).filter(x => typeof x === "string" && x.trim() && x !== "Joint") : [];
@@ -558,7 +569,8 @@ async function openSettings() {
   try {
     const folder = upFolder = upFolder || await findInbox(), id = folder && await findCfgId(folder);
     if (!id) throw new Error("cuentas-config.json not found in the Cuentas inbox folder");
-    renderSourceDefaults(await readCfgFull(id));
+    const cfg = await readCfgFull(id); renderSourceDefaults(cfg);
+    const ms = cfgMembers(cfg); $("ppl").innerHTML = ms.map(m => `<li>${esc(m)}</li>`).join(""); $("pplsec").classList.toggle("hide", !ms.length);
   } catch(e) { $("srcdefs").textContent = ""; $("seterr").textContent = "Could not load settings: " + e.message; $("seterr").classList.remove("hide"); }
 }
 $("setopen").addEventListener("click", openSettings);
