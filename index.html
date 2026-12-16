@@ -80,6 +80,7 @@
   .addwrap .upbtn { background:var(--card); color:var(--txt); border:1px solid var(--line); }
   #upbox { margin-top:10px; font-size:14px; } #uplist { list-style:none; margin:0; padding:0; }
   #uplist li { padding:5px 0; word-break:break-word; } #uplist .ok { color:#4ade80; } #uplist .bad { color:#f87171; }
+  .unmap { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:8px 0; padding:10px; border-radius:10px; background:var(--card); border:1px solid var(--j); } .unmap span { flex:1 1 100%; } .unmap select { flex:1; }
   #upstatus { color:var(--muted); margin:8px 0; } #uprefresh { width:100%; padding:10px; }
   #setov { position:fixed; inset:0; z-index:8; background:rgba(0,0,0,.6); display:flex; align-items:flex-end; justify-content:center; }
   #setbox { background:var(--card); width:100%; max-width:520px; border-radius:16px 16px 0 0; padding:14px 14px calc(14px + env(safe-area-inset-bottom)); max-height:92vh; overflow-y:auto; }
@@ -113,6 +114,7 @@
   </header>
   <p id="setup" style="display:none;text-align:center;color:var(--muted)"><span id="setupmsg"></span></p>
   <div id="chooser" class="hide" style="text-align:center;padding:16px;color:var(--muted)"></div>
+  <div id="unmapped"></div>
   <div class="addwrap"><button id="upopen" class="addbtn upbtn">Upload statement</button>
     <input type="file" id="upfile" accept=".csv,.pdf,text/csv,application/pdf" multiple class="hide">
     <div id="upbox" class="hide">
@@ -516,6 +518,55 @@ async function readStatus(folder) {
   if (!f) return null;
   return {modified:Date.parse(f.modifiedTime), text: await (await gapi(`${DRIVE}/files/${f.id}?alt=media`)).text()};
 }
+// ---- unmapped card names: one-tap assign (banner from status.txt "Unmapped cardholders: ...") ----
+const UNMAP_STALE_MS = 24*3600*1000, normCard = s => String(s).trim().replace(/\s+/g, " "), cardKey = s => normCard(s).toLowerCase();
+function parseUnmapped(st, now, mem) {   // -> printed names not assigned to anyone; [] when status is missing/stale
+  if (!st || !st.modified || now - st.modified > UNMAP_STALE_MS) return [];
+  const line = (st.text || "").split(/\r?\n/).map(l => /Unmapped cardholders:\s*(.*)$/i.exec(l)).filter(Boolean).pop();
+  if (!line) return [];
+  const known = new Set((mem || []).flatMap(m => m.cardNames || []).map(cardKey)), seen = new Set();
+  return line[1].split(/[;,]/).map(normCard).filter(n => n && !known.has(cardKey(n)) && !seen.has(cardKey(n)) && seen.add(cardKey(n)));
+}
+function renderUnmapped(names) {
+  const opts = members.map(m => `<option>${esc(m.name)}</option>`).join("");
+  $("unmapped").innerHTML = members.length ? names.map((n,i) => `<div class="unmap"><span>Card name "${esc(n)}" is not assigned to anyone</span><select data-un="${i}">${opts}</select><button class="go" data-unassign="${i}">Assign</button></div>`).join("") : "";
+}
+let unmappedNames = [];
+function showUnmapped(st) { unmappedNames = parseUnmapped(st, Date.now(), members); renderUnmapped(unmappedNames); }
+function withCardName(cfg, who, name) {   // copy of cfg with name added to member `who`'s cardNames; other keys kept
+  const list = Array.isArray(cfg.members) ? cfg.members : [];
+  if (!list.some(m => (typeof m === "string" ? m : m?.name) === who)) throw new Error("Unknown member");
+  return {...cfg, members:list.map(m => {
+    if ((typeof m === "string" ? m : m?.name) !== who) return m;
+    const o = typeof m === "string" ? {name:m} : m, cn = Array.isArray(o.cardNames) ? o.cardNames : [];
+    return {...o, cardNames: cn.some(x => cardKey(x) === cardKey(name)) ? cn : [...cn, normCard(name)]};
+  })};
+}
+function unmappedRows(name) {   // rows of the current period's AMEX import still at the default owner whose Titular is the raw printed name
+  const p = $("period").value;
+  return rows.filter(r => r.period === p && /^amex/i.test(r.fuente) && cardKey(r.titular || "") === cardKey(name) && r.owner === "Joint");
+}
+async function assignCard(name, who) {
+  const folder = upFolder = upFolder || await findInbox(), id = folder && await findCfgId(folder);
+  if (!id) throw new Error("cuentas-config.json not found in the Cuentas inbox folder");
+  const next = withCardName(await readCfgFull(id), who, name);   // re-read right before writing
+  await gapi(`${UPLOAD}/files/${id}?uploadType=media`, {method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify(next)});
+  const m = members.find(x => x.name === who); if (m && !m.cardNames.some(x => cardKey(x) === cardKey(name))) m.cardNames.push(normCard(name));
+  const hits = unmappedRows(name);
+  if (hits.length && confirm(`Also update the ${hits.length} rows from the last import that used this name?`)) {
+    for (const r of hits) { await writeCells(r, {C:who, G:who}); r.titular = who; r.owner = who; }
+    render();
+  }
+}
+$("unmapped").addEventListener("click", async e => {
+  const b = e.target.closest("button[data-unassign]"); if (!b) return;
+  const i = +b.dataset.unassign, who = $("unmapped").querySelector(`select[data-un="${i}"]`)?.value, name = unmappedNames[i];
+  if (!who || !name) return;
+  b.disabled = true;
+  try { await assignCard(name, who); unmappedNames = unmappedNames.filter(n => n !== name); renderUnmapped(unmappedNames); }
+  catch(er) { b.disabled = false; err("Could not assign: " + er.message); if (er.reload) load(); }
+});
+// ---- end unmapped ----
 let upFolder = null, upSince = 0, upReloaded = 0;
 async function refreshStatus() {
   try {
@@ -523,6 +574,7 @@ async function refreshStatus() {
     if (!upFolder) { $("upstatus").textContent = "Cuentas inbox folder not found in Drive."; return; }
     const st = await readStatus(upFolder);
     $("upstatus").textContent = upStatusText(st, upSince, Date.now());
+    showUnmapped(st);
     if (upSince && upImported(st, upSince) && st.modified !== upReloaded) { upReloaded = st.modified; await load(); }
   } catch(e) { $("upstatus").textContent = "Could not read status: " + e.message; }
 }
@@ -764,7 +816,7 @@ async function start(){
   }
   $("login").classList.add("hide"); $("blocked").classList.add("hide"); $("app").classList.remove("hide");
   $("setupmsg").textContent = "Setting up your account…"; $("setup").style.display = "block"; $("list").innerHTML = "";
-  try { SID = await ensureSetup(); API = `https://sheets.googleapis.com/v4/spreadsheets/${SID}`; await loadHousehold(); $("setup").style.display = "none"; await load(); }
+  try { SID = await ensureSetup(); API = `https://sheets.googleapis.com/v4/spreadsheets/${SID}`; await loadHousehold(); $("setup").style.display = "none"; await load(); refreshStatus(); }
   catch(e){ $("setup").style.display = "none"; if (/^Setup failed/.test(e.message)) { showLogin(); $("setuperr").textContent = e.message; $("setuperr").style.display = "block"; } else err(e.message); }
   finally { setupBusy = false; }
 }
