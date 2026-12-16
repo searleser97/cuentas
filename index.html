@@ -48,6 +48,13 @@
   .orig { color:var(--muted); text-decoration:line-through; font-size:14px; font-variant-numeric:tabular-nums; white-space:nowrap; }
   .pen { padding:4px 6px; border-radius:8px; background:transparent; border:none; color:var(--muted); align-self:center; }
   .pen svg { width:16px; height:16px; }
+  .razon { display:flex; gap:4px; align-items:baseline; }
+  .razon .rt { min-width:0; flex:0 1 auto; }
+  .razon .pen { padding:2px 5px; }
+  .dedit { margin:3px 0 2px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .dedit input { flex:1 1 180px; min-width:0; font:inherit; color:var(--txt); background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:8px; }
+  .dedit input:focus { outline:2px solid var(--txt); }
+  .dedit button { padding:6px 10px; }
   .amtedit { display:flex; gap:6px; align-items:center; }
   .amtedit input { width:110px; padding:6px 8px; font-weight:700; }
   .amtedit button { padding:6px 10px; }
@@ -298,7 +305,7 @@ const r2 = n => Math.round(n*100)/100;
 const shares = r => Object.fromEntries(OWN.map(o => [o, r.owner==="Split" ? (r.split[o]||0) : r.owner===o ? r.amt : 0]));
 const inOwner = (r,o) => r.owner==="Split" ? Math.abs(r.split[o])>0.004 : r.owner===o;
 const drafts = new Map();          // row -> {v:[S,A,J], t:[touched box indexes in order]}
-let editRow = null;
+let editRow = null, editDesc = null;
 const ICON_SPLIT = '<svg viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></svg>';
 const ICON_PEN = '<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
 
@@ -310,6 +317,7 @@ function render() {
   $("chips").innerHTML = ["Todos",...OWN].map(f => `<button class="chip ${f===filter?"on":""}" data-f="${esc(f)}">${f==="Todos"?"Todos ("+inP.length+")":esc(f)+" ("+inP.filter(r=>inOwner(r,f)).length+")"}</button>`).join("");
   const shown = inP.filter(r => (filter==="Todos" || inOwner(r,filter)) && (srcFilter==="Todas" || r.fuente===srcFilter)).sort((a,b)=> (b.date>a.date?1:b.date<a.date?-1:b.row-a.row));
   $("list").innerHTML = shown.map(rowHtml).join("") || `<p style="color:var(--muted);text-align:center">Sin transacciones.</p>`;
+  if (editDesc!==null) { const i=document.querySelector(`.row[data-row="${editDesc}"] [data-descin]`); if (i) { i.focus(); i.select(); } }
   if (editRow!==null) { const i=document.querySelector(`.row[data-row="${editRow}"] .amtedit input`); if (i) { i.focus(); i.select(); } }
 }
 
@@ -334,7 +342,9 @@ function rowHtml(r) {
   return `
     <div class="row ${isSplit?"x":clsOf(r.owner)}" data-row="${r.row}"${isSplit?` style="${barStyle(r)}"`:""}>
       <div class="top"><span class="date">${esc(fmtDate(r.date))} · ${esc(r.fuente)} · ${esc(r.titular||"")}</span>${amtHtml}</div>
-      <div class="razon">${r.razon.url ? `<a href="${esc(r.razon.url)}" target="_blank" rel="noopener">${esc(r.razon.text)}</a>` : esc(r.razon.text)}</div>
+      ${editDesc===r.row
+        ? `<div class="dedit"><input type="text" value="${esc(r.razon.text)}" data-descin aria-label="Descripción"><button data-descsave class="go">✓</button><button data-desccancel>✕</button>${r.desc && (r.razon.text!==r.desc || r.razon.url) ? `<button data-descrestore>Restaurar original</button>` : ""}</div>`
+        : `<div class="razon"><span class="rt">${r.razon.url ? `<a href="${esc(r.razon.url)}" target="_blank" rel="noopener">${esc(r.razon.text)}</a>` : esc(r.razon.text)}</span><button class="pen" data-descpen title="Editar descripción" aria-label="Editar descripción">${ICON_PEN}</button></div>`}
       ${r.razon.text !== r.desc ? `<div class="desc">${esc(r.desc)}</div>` : ""}${sh}
       <div class="seg" style="grid-template-columns:repeat(${OWN.length},1fr)${SPN.length?" 46px":""}">${OWN.map(btn).join("")}${SPN.length?`<button class="splitbtn ${d||isSplit?"on":""}" data-split title="Dividir" aria-label="Dividir">${ICON_SPLIT}</button>`:""}</div>
       ${panel}
@@ -343,14 +353,14 @@ function rowHtml(r) {
 }
 
 // write helper: verifies the row still holds the same transaction, then batch-writes cells
-async function writeCells(r, cells) {            // cells: {G:"<owner>", F:12.5, ...}
+async function writeCells(r, cells, vio="RAW") {            // cells: {G:"<owner>", F:12.5, ...}
   const chk = await g(`/values/${TAB}!H${r.row}`);
   if ((chk.values?.[0]?.[0]) !== r.key) { const e = new Error("La hoja cambió, recargando…"); e.reload = true; throw e; }
-  await g(`/values:batchUpdate`, {method:"POST", body:JSON.stringify({valueInputOption:"RAW", data:Object.entries(cells).map(([c,v])=>({range:`${TAB}!${c}${r.row}`, values:[[v]]}))})});
+  await g(`/values:batchUpdate`, {method:"POST", body:JSON.stringify({valueInputOption:vio, data:Object.entries(cells).map(([c,v])=>({range:`${TAB}!${c}${r.row}`, values:[[v]]}))})});
 }
-async function commit(r, patch, cells) {          // optimistic update with rollback
+async function commit(r, patch, cells, vio) {          // optimistic update with rollback
   const prev = {...r, split:{...r.split}}; Object.assign(r, patch); render();
-  try { await writeCells(r, cells); }
+  try { await writeCells(r, cells, vio); }
   catch(e) { Object.assign(r, prev); render(); err(e.message); if (e.reload) load(); }
 }
 
@@ -397,6 +407,18 @@ function saveSplit(rowNum) {
   commit(r, {owner:"Split", split:Object.fromEntries(SPN.map((n,i) => [n, d.v[i]]))}, {G:"Split", K:d.v[0], L:d.v[1], M:d.v[2]});
 }
 
+function saveDesc(rowEl, restore) {
+  const r = rows.find(x=>x.row===+rowEl.dataset.row), inp = rowEl.querySelector("[data-descin]");
+  if (!r || !inp) { editDesc = null; return render(); }
+  const t = restore ? r.desc : inp.value.trim();
+  if (!t) return inp.focus();                              // empty not allowed (use Restore)
+  editDesc = null;
+  if (!restore && t === r.razon.text) return render();
+  const link = !restore && r.razon.url;                    // keep the link, replace only the visible text
+  const cell = link ? `=HYPERLINK("${r.razon.url.replace(/"/g,'""')}","${t.replace(/"/g,'""')}")` : t;
+  commit(r, {razon:{text:t, url: link ? r.razon.url : null}}, {E:cell}, link ? "USER_ENTERED" : "RAW");
+}
+
 function saveAmount(rowEl) {
   const r = rows.find(x=>x.row===+rowEl.dataset.row), v = parseFloat(rowEl.querySelector("[data-amtin]").value);
   editRow = null; if (!r || isNaN(v)) return render();
@@ -420,12 +442,18 @@ $("list").addEventListener("click", e => {
   else if (b.hasAttribute("data-split")) toggleSplit(n);
   else if (b.hasAttribute("data-splitsave")) saveSplit(n);
   else if (b.hasAttribute("data-splitcancel")) { drafts.delete(n); render(); }
-  else if (b.hasAttribute("data-pen")) { editRow = n; render(); }
+  else if (b.hasAttribute("data-pen")) { editRow = n; editDesc = null; render(); }
+  else if (b.hasAttribute("data-descpen")) { editDesc = n; editRow = null; render(); }
+  else if (b.hasAttribute("data-descsave")) saveDesc(rowEl);
+  else if (b.hasAttribute("data-descrestore")) saveDesc(rowEl, true);
+  else if (b.hasAttribute("data-desccancel")) { editDesc = null; render(); }
   else if (b.hasAttribute("data-amtsave")) saveAmount(rowEl);
   else if (b.hasAttribute("data-amtcancel")) { editRow = null; render(); }
 });
 $("list").addEventListener("input", e => { const i = e.target.closest("input[data-si]"); if (i) splitInput(i.closest(".row"), +i.dataset.si, i.value); });
 $("list").addEventListener("keydown", e => {
+  const di = e.target.closest("input[data-descin]");
+  if (di) { if (e.key === "Enter") saveDesc(di.closest(".row")); else if (e.key === "Escape") { editDesc = null; render(); } return; }
   const i = e.target.closest("input[data-amtin]"); if (!i) return;
   if (e.key === "Enter") saveAmount(i.closest(".row")); else if (e.key === "Escape") { editRow = null; render(); }
 });
