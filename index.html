@@ -19,6 +19,10 @@
   .bar { display:flex; gap:8px; margin-top:8px; align-items:center; }
   select, button { font:inherit; color:var(--txt); background:var(--card); border:1px solid var(--line); border-radius:10px; padding:9px 10px; }
   select { flex:1; min-width:0; }
+  input, select, textarea { font-size:16px; }  /* iOS Safari zooms the page on focus below 16px */
+  html { -webkit-text-size-adjust:100%; }
+  body:has(#addov:not(.hide)), body:has(#setov:not(.hide)) { overflow:hidden; }  /* lock page scroll behind overlays */
+  #addov, #setov { overscroll-behavior:none; } #addform, #setbox { overscroll-behavior:contain; -webkit-overflow-scrolling:touch; }
   .chips { display:flex; gap:6px; margin-top:8px; overflow-x:auto; }
   .chip { white-space:nowrap; padding:7px 12px; border-radius:999px; font-size:14px; }
   .chip.on { background:var(--txt); color:var(--bg); border-color:var(--txt); }
@@ -74,8 +78,8 @@
   .addwrap .addbtn { width:100%; padding:12px; }
   .addwrap + main { padding-top:10px; }
   .addbtn { background:var(--txt); color:var(--bg); font-weight:700; padding:9px 12px; white-space:nowrap; }
-  #addov { position:fixed; inset:0; z-index:8; background:rgba(0,0,0,.6); display:flex; align-items:flex-end; justify-content:center; }
-  #addform { background:var(--card); width:100%; max-width:520px; border-radius:16px 16px 0 0; padding:14px 14px calc(14px + env(safe-area-inset-bottom)); max-height:92vh; overflow-y:auto; }
+  #addov { position:fixed; top:0; right:0; bottom:0; left:0; height:100vh; height:100dvh; z-index:8; background:rgba(0,0,0,.6); display:flex; align-items:flex-end; justify-content:center; }
+  #addform { background:var(--card); width:100%; max-width:520px; border-radius:16px 16px 0 0; padding:14px 14px calc(14px + env(safe-area-inset-bottom)); max-height:92vh; max-height:92dvh; overflow-y:auto; }
   #addform h3 { margin:0 0 8px; }
   #addform label { display:block; font-size:13px; color:var(--muted); margin-top:9px; }
   #addform input, #addform select { width:100%; min-height:46px; font:inherit; font-size:16px; color:var(--txt); background:var(--bg); border:1px solid var(--line); border-radius:10px; padding:9px 10px; margin-top:3px; }
@@ -89,8 +93,8 @@
   #uplist li { padding:5px 0; word-break:break-word; } #uplist .ok { color:#4ade80; } #uplist .bad { color:#f87171; }
   .unmap { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:8px 0; padding:10px; border-radius:10px; background:var(--card); border:1px solid var(--j); } .unmap span { flex:1 1 100%; } .unmap select { flex:1; }
   #upstatus { color:var(--muted); margin:8px 0; } #uprefresh { width:100%; padding:10px; }
-  #setov { position:fixed; inset:0; z-index:8; background:rgba(0,0,0,.6); display:flex; align-items:flex-end; justify-content:center; }
-  #setbox { background:var(--card); width:100%; max-width:520px; border-radius:16px 16px 0 0; padding:14px 14px calc(14px + env(safe-area-inset-bottom)); max-height:92vh; overflow-y:auto; }
+  #setov { position:fixed; top:0; right:0; bottom:0; left:0; height:100vh; height:100dvh; z-index:8; background:rgba(0,0,0,.6); display:flex; align-items:flex-end; justify-content:center; }
+  #setbox { background:var(--card); width:100%; max-width:520px; border-radius:16px 16px 0 0; padding:14px 14px calc(14px + env(safe-area-inset-bottom)); max-height:92vh; max-height:92dvh; overflow-y:auto; }
   .bar .iconbtn svg { width:20px; height:20px; }
   #lockbtn.open { color:#fbbf24; border-color:#fbbf24; }
   body.locked #list [data-o], body.locked #list [data-split], body.locked #list [data-pen], body.locked #list [data-descpen], body.locked #list [data-del],
@@ -316,16 +320,24 @@ const LOCK_CLOSED = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none"
 const ICON_SPLIT = '<svg viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></svg>';
 const ICON_PEN = '<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
 
+let lastRenderSig = "";
 function render() {
   const p = $("period").value, inP = rows.filter(r => r.period === p);
   const sum = o => inP.reduce((a,r)=>a+shares(r)[o],0);
   $("totals").style.gridTemplateColumns = `repeat(${Math.min(OWN.length,3)},1fr)`;
-  $("totals").innerHTML = OWN.map(o => `<div class="tot ${clsOf(o)}${o==="Joint"?"":" big"}"><small>${esc(o)}</small><b>${money(sum(o))}</b></div>`).join("");
-  $("chips").innerHTML = ["Todos",...OWN].map(f => `<button class="chip ${f===filter?"on":""}" data-f="${esc(f)}">${f==="Todos"?"Todos ("+inP.length+")":esc(f)+" ("+inP.filter(r=>inOwner(r,f)).length+")"}</button>`).join("");
+  const totH = OWN.map(o => `<div class="tot ${clsOf(o)}${o==="Joint"?"":" big"}"><small>${esc(o)}</small><b>${money(sum(o))}</b></div>`).join("");
+  const chipH = ["Todos",...OWN].map(f => `<button class="chip ${f===filter?"on":""}" data-f="${esc(f)}">${f==="Todos"?"Todos ("+inP.length+")":esc(f)+" ("+inP.filter(r=>inOwner(r,f)).length+")"}</button>`).join("");
   const shown = inP.filter(r => (filter==="Todos" || inOwner(r,filter)) && (srcFilter==="Todas" || r.fuente===srcFilter)).sort((a,b)=> (b.date>a.date?1:b.date<a.date?-1:b.row-a.row));
-  $("list").innerHTML = shown.map(rowHtml).join("") || `<p style="color:var(--muted);text-align:center">Sin transacciones.</p>`;
-  if (editDesc!==null) { const i=document.querySelector(`.row[data-row="${editDesc}"] [data-descin]`); if (i) { i.focus(); i.select(); } }
-  if (editRow!==null) { const i=document.querySelector(`.row[data-row="${editRow}"] .amtedit input`); if (i) { i.focus(); i.select(); } }
+  const listH = shown.map(rowHtml).join("") || `<p style="color:var(--muted);text-align:center">Sin transacciones.</p>`;
+  // Unchanged data: leave the DOM alone (Safari jumps when it is rebuilt). Changed: keep the scroll position.
+  const sig = totH + "\u0001" + chipH + "\u0001" + listH;
+  if (sig === lastRenderSig && $("list").childElementCount) return;
+  lastRenderSig = sig;
+  const y = window.scrollY;
+  $("totals").innerHTML = totH; $("chips").innerHTML = chipH; $("list").innerHTML = listH;
+  if (window.scrollY !== y) window.scrollTo(0, y);
+  if (editDesc!==null) { const i=document.querySelector(`.row[data-row="${editDesc}"] [data-descin]`); if (i) { i.focus({preventScroll:true}); i.select(); } }
+  if (editRow!==null) { const i=document.querySelector(`.row[data-row="${editRow}"] .amtedit input`); if (i) { i.focus({preventScroll:true}); i.select(); } }
 }
 
 function barStyle(r) {
@@ -586,7 +598,7 @@ function parseUnmapped(st, now, mem) {   // -> printed names not assigned to any
 }
 function renderUnmapped(names) {
   const opts = members.map(m => `<option>${esc(m.name)}</option>`).join("");
-  $("unmapped").innerHTML = members.length ? names.map((n,i) => `<div class="unmap"><span>Card name "${esc(n)}" is not assigned to anyone</span><select data-un="${i}">${opts}</select><button class="go" data-unassign="${i}">Assign</button></div>`).join("") : "";
+  const h = members.length ? names.map((n,i) => `<div class="unmap"><span>Card name "${esc(n)}" is not assigned to anyone</span><select data-un="${i}">${opts}</select><button class="go" data-unassign="${i}">Assign</button></div>`).join("") : "";
 }
 let unmappedNames = [];
 function showUnmapped(st) { unmappedNames = parseUnmapped(st, Date.now(), members); renderUnmapped(unmappedNames); }
