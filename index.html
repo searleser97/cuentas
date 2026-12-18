@@ -145,9 +145,8 @@
 <div id="addov" class="hide"><form id="addform" novalidate>
   <h3>Add entry</h3>
   <label>Date<input type="date" id="fDate" required></label>
-  <label>Description<input type="text" id="fDesc" autocomplete="off" required></label>
+  <label>Description<input type="text" id="fDesc" placeholder="What was it?" autocomplete="off" required></label>
   <label>Amount (charge +, credit/refund −)<input type="number" id="fAmt" step="0.01" inputmode="decimal" required></label>
-  <label>Reason / Razón (optional)<input type="text" id="fRazon" autocomplete="off"></label>
   <label>Dueño<select id="fOwn"></select></label>
   <label>Periodo<select id="fPer"></select></label>
   <input type="text" id="fPerNew" class="hide" placeholder="YYYY-MM" inputmode="numeric" maxlength="7" aria-label="New period YYYY-MM">
@@ -296,7 +295,7 @@ async function g(path, opt={}) {
 async function load() {
   const d = await g(`/values/${TAB}!A2:M?valueRenderOption=FORMULA`);
   const num = v => (v===undefined||v===""||isNaN(Number(v))) ? null : Number(v);
-  rows = (d.values||[]).map((r,i) => ({row:i+2, date:r[0], titular:r[2], desc:r[3]||"", razon:parseRazon(r[4]), amt:Number(r[5])||0, orig:num(r[9]),
+  rows = (d.values||[]).map((r,i) => ({row:i+2, date:r[0], titular:r[2], desc:r[3]||"", razon:(rz => (!rz.text && !rz.url) ? {text:r[3]||"", url:null} : rz)(parseRazon(r[4])), amt:Number(r[5])||0, orig:num(r[9]),
       split:Object.fromEntries(SPN.map((n,i) => [n, num(r[10+i])||0])),
       owner:r[6]||r[2]||OWN[0], key:r[7]||"", period:r[8]||"(sin periodo)", fuente:r[1]||""}))
       .filter(r => r.key);
@@ -513,12 +512,12 @@ function openAdd(){
   $("fPer").innerHTML = per.map(p=>`<option>${esc(p)}</option>`).join("") + `<option value="__new">Otro (YYYY-MM)…</option>`;
   $("fPer").value = per[0] || "__new"; $("fPerNew").value = ""; $("fPerNew").classList.toggle("hide", $("fPer").value !== "__new");
   $("fOwn").innerHTML = OWN.map(o=>`<option>${o}</option>`).join("");
-  $("fDate").value = todayIso(); $("fDesc").value = ""; $("fAmt").value = ""; $("fRazon").value = "";
+  $("fDate").value = todayIso(); $("fDesc").value = ""; $("fAmt").value = "";
   addMsg(); $("addov").classList.remove("hide"); $("fDesc").focus();
 }
 async function saveManual(ev){
   ev.preventDefault(); addMsg();
-  const date = $("fDate").value, desc = $("fDesc").value.trim(), amt = parseFloat($("fAmt").value), razon = $("fRazon").value.trim(), own = $("fOwn").value;
+  const date = $("fDate").value, desc = $("fDesc").value.trim(), amt = parseFloat($("fAmt").value), own = $("fOwn").value;
   const per = $("fPer").value === "__new" ? $("fPerNew").value.trim() : $("fPer").value;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(date))) return addMsg("adderr", "Enter a valid date.");
   if (!desc) return addMsg("adderr", "Description is required.");
@@ -528,10 +527,10 @@ async function saveManual(ev){
   const a = r2(amt), key = `MANUAL|${date}|${a.toFixed(2)}|${desc}|${rid()}`;
   $("addsave").disabled = true;
   try {
-    await g(`/values/${TAB}!A1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {method:"POST", body:JSON.stringify({values:[[date, "Manual", own, safeText(desc), safeText(razon), a, own, key, "'" + per]]})});
+    await g(`/values/${TAB}!A1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {method:"POST", body:JSON.stringify({values:[[date, "Manual", own, safeText(desc), safeText(desc), a, own, key, "'" + per]]})});
     await load();
     $("period").value = per; if ($("period").value !== per) $("period").value = $("period").options[0]?.value; render();
-    $("fDesc").value = ""; $("fAmt").value = ""; $("fRazon").value = "";
+    $("fDesc").value = ""; $("fAmt").value = "";
     addMsg("addok", "Saved ✓ " + money(a) + " · " + desc);
   } catch(e) { addMsg("adderr", "Could not save: " + e.message); }
   finally { $("addsave").disabled = false; }
