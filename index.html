@@ -10,13 +10,14 @@
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
   body { margin:0; background:var(--bg); color:var(--txt); font:16px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding-bottom:env(safe-area-inset-bottom); }
   header { position:sticky; top:0; z-index:5; background:var(--bg); padding:10px 12px 8px; padding-top:calc(10px + env(safe-area-inset-top)); border-bottom:1px solid var(--line); }
-  .totals { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .totals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
   .m0{--c:var(--c0)} .m1{--c:var(--c1)} .m2{--c:var(--c2)} .m3{--c:var(--c3)} .m4{--c:var(--c4)} .m5{--c:var(--c5)} .j{--c:var(--j)}
-  .tot { background:var(--card); border-radius:12px; padding:8px 10px; border-top:3px solid var(--c); }
+  .tot { min-width:0; background:var(--card); border-radius:12px; padding:6px 8px; border-top:3px solid var(--c); }
   .tot small { display:block; color:var(--muted); font-size:12px; }
-  .tot b { font-size:19px; font-variant-numeric:tabular-nums; }
-  .tot .sub { display:block; color:var(--muted); font-size:11px; white-space:nowrap; font-variant-numeric:tabular-nums; }
-  .tot.big b { font-size:22px; }
+  .tot b { display:block; font-size:clamp(14px,5vw,19px); white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .tot .sub { display:block; color:var(--muted); font-size:11px; line-height:1.3; min-height:1.3em; white-space:nowrap; overflow:hidden; font-variant-numeric:tabular-nums; }
+  .tot .sub i { font-style:normal; color:var(--txt); opacity:.85; }
+  .tot.big b { font-size:clamp(14px,5.6vw,22px); }
   .bar { display:flex; gap:8px; margin-top:8px; align-items:center; }
   select, button { font:inherit; color:var(--txt); background:var(--card); border:1px solid var(--line); border-radius:10px; padding:9px 10px; }
   select { flex:1; min-width:0; }
@@ -326,15 +327,24 @@ function realTotals(own, jointAmt) {
   const j = Math.round(jointAmt*100), base = Math.trunc(j/n), left = j - base*n, step = left<0 ? -1 : 1;
   return own.map((a,i) => (Math.round(a*100) + base + (i < Math.abs(left) ? step : 0)) / 100);
 }
+// Shrink any total that still overflows its box (e.g. 5-digit amounts on 360px screens).
+function fitTotals() {
+  document.querySelectorAll("#totals .tot b").forEach(b => {
+    b.style.fontSize = "";
+    let fs = parseFloat(getComputedStyle(b).fontSize);
+    while (b.scrollWidth > b.clientWidth && fs > 9) b.style.fontSize = (--fs) + "px";
+  });
+}
+window.addEventListener("resize", fitTotals);
 let lastRenderSig = "";
 function render() {
   const p = $("period").value, inP = rows.filter(r => r.period === p);
   const sum = o => inP.reduce((a,r)=>a+shares(r)[o],0);
-  $("totals").style.gridTemplateColumns = `repeat(${Math.min(OWN.length,3)},1fr)`;
+  $("totals").style.gridTemplateColumns = `repeat(${Math.min(OWN.length,3)},minmax(0,1fr))`;
   let people = OWN.filter(o => o !== "Joint");
   if (!people.length) people = [...new Set(rows.map(r => r.owner).filter(o => o && o !== "Joint" && o !== "Split"))];
   const real = Object.fromEntries(realTotals(people.map(sum), sum("Joint")).map((v,i) => [people[i], v]));
-  const totH = OWN.map(o => `<div class="tot ${clsOf(o)}${o==="Joint"?"":" big"}"><small>${esc(o)}</small><b>${money(sum(o))}</b>${o==="Joint" ? (people.length>1 ? `<span class="sub">/ ${people.length} each</span>` : "") : (o in real ? `<span class="sub">With Joint share: ${money(real[o])}</span>` : "")}</div>`).join("");
+  const totH = OWN.map(o => `<div class="tot ${clsOf(o)}${o==="Joint"?"":" big"}"><small>${esc(o)}</small><b>${money(sum(o))}</b>${o==="Joint" ? (people.length>1 ? `<span class="sub">÷${people.length} each</span>` : `<span class="sub">&nbsp;</span>`) : (o in real ? `<span class="sub">Real <i>${money(real[o])}</i></span>` : `<span class="sub">&nbsp;</span>`)}</div>`).join("");
   const chipH = ["Todos",...OWN].map(f => `<button class="chip ${f===filter?"on":""}" data-f="${esc(f)}">${f==="Todos"?"Todos ("+inP.length+")":esc(f)+" ("+inP.filter(r=>inOwner(r,f)).length+")"}</button>`).join("");
   const shown = inP.filter(r => (filter==="Todos" || inOwner(r,filter)) && (srcFilter==="Todas" || r.fuente===srcFilter)).sort((a,b)=> (b.date>a.date?1:b.date<a.date?-1:b.row-a.row));
   const listH = shown.map(rowHtml).join("") || `<p style="color:var(--muted);text-align:center">Sin transacciones.</p>`;
@@ -343,7 +353,7 @@ function render() {
   if (sig === lastRenderSig && $("list").childElementCount) return;
   lastRenderSig = sig;
   const y = window.scrollY;
-  $("totals").innerHTML = totH; $("chips").innerHTML = chipH; $("list").innerHTML = listH;
+  $("totals").innerHTML = totH; fitTotals(); $("chips").innerHTML = chipH; $("list").innerHTML = listH;
   if (window.scrollY !== y) window.scrollTo(0, y);
   if (editDesc!==null) { const i=document.querySelector(`.row[data-row="${editDesc}"] [data-descin]`); if (i) { i.focus({preventScroll:true}); i.select(); } }
   if (editRow!==null) { const i=document.querySelector(`.row[data-row="${editRow}"] .amtedit input`); if (i) { i.focus({preventScroll:true}); i.select(); } }
