@@ -15,6 +15,7 @@
   .tot { background:var(--card); border-radius:12px; padding:8px 10px; border-top:3px solid var(--c); }
   .tot small { display:block; color:var(--muted); font-size:12px; }
   .tot b { font-size:19px; font-variant-numeric:tabular-nums; }
+  .tot .sub { display:block; color:var(--muted); font-size:11px; white-space:nowrap; font-variant-numeric:tabular-nums; }
   .tot.big b { font-size:22px; }
   .bar { display:flex; gap:8px; margin-top:8px; align-items:center; }
   select, button { font:inherit; color:var(--txt); background:var(--card); border:1px solid var(--line); border-radius:10px; padding:9px 10px; }
@@ -319,12 +320,21 @@ const LOCK_CLOSED = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none"
 const ICON_SPLIT = '<svg viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/></svg>';
 const ICON_PEN = '<svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
 
+// Each person's own total plus an equal share of Joint, in cents; leftover cents go to the first people so the sum is exact.
+function realTotals(own, jointAmt) {
+  const n = own.length; if (!n) return [];
+  const j = Math.round(jointAmt*100), base = Math.trunc(j/n), left = j - base*n, step = left<0 ? -1 : 1;
+  return own.map((a,i) => (Math.round(a*100) + base + (i < Math.abs(left) ? step : 0)) / 100);
+}
 let lastRenderSig = "";
 function render() {
   const p = $("period").value, inP = rows.filter(r => r.period === p);
   const sum = o => inP.reduce((a,r)=>a+shares(r)[o],0);
   $("totals").style.gridTemplateColumns = `repeat(${Math.min(OWN.length,3)},1fr)`;
-  const totH = OWN.map(o => `<div class="tot ${clsOf(o)}${o==="Joint"?"":" big"}"><small>${esc(o)}</small><b>${money(sum(o))}</b></div>`).join("");
+  let people = OWN.filter(o => o !== "Joint");
+  if (!people.length) people = [...new Set(rows.map(r => r.owner).filter(o => o && o !== "Joint" && o !== "Split"))];
+  const real = Object.fromEntries(realTotals(people.map(sum), sum("Joint")).map((v,i) => [people[i], v]));
+  const totH = OWN.map(o => `<div class="tot ${clsOf(o)}${o==="Joint"?"":" big"}"><small>${esc(o)}</small><b>${money(sum(o))}</b>${o==="Joint" ? (people.length>1 ? `<span class="sub">/ ${people.length} each</span>` : "") : (o in real ? `<span class="sub">With Joint share: ${money(real[o])}</span>` : "")}</div>`).join("");
   const chipH = ["Todos",...OWN].map(f => `<button class="chip ${f===filter?"on":""}" data-f="${esc(f)}">${f==="Todos"?"Todos ("+inP.length+")":esc(f)+" ("+inP.filter(r=>inOwner(r,f)).length+")"}</button>`).join("");
   const shown = inP.filter(r => (filter==="Todos" || inOwner(r,filter)) && (srcFilter==="Todas" || r.fuente===srcFilter)).sort((a,b)=> (b.date>a.date?1:b.date<a.date?-1:b.row-a.row));
   const listH = shown.map(rowHtml).join("") || `<p style="color:var(--muted);text-align:center">Sin transacciones.</p>`;
